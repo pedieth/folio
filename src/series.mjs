@@ -89,8 +89,38 @@ async function seriesPage(db, url, p) {
   if (!fid) { const r = await db.prepare("SELECT fid FROM series_parts WHERE u = ? COLLATE NOCASE AND slug = ? LIMIT 1").bind(who, slug).first(); fid = r ? r.fid : 0; }
   const ps = fid ? await partsOf(db, fid, slug) : []; if (!ps.length) return nf();
   const o = url.origin, name = ps[0].name, u = ps.find(x => x.u) ? ps.find(x => x.u).u : "";
-  const embed = { version: "1", imageUrl: o + "/img/embed.png", button: { title: "Read the series", action: { type: "launch_miniapp", name: "Folio", url: o + "/?a=" + ps[0].h, splashImageUrl: o + "/img/splash.png", splashBackgroundColor: "#F4EFE6" } } };
+  const embed = { version: "1", imageUrl: o + "/img/embed.png", button: { title: "Read the series", action: { type: "launch_miniapp", name: "Folio", url: o + "/s/" + fid + "/" + encodeURIComponent(slug), splashImageUrl: o + "/img/splash.png", splashBackgroundColor: "#F4EFE6" } } };
   const li = ps.map((x, i) => `<li><a href="/?a=${esc(x.h)}"><span class="n">${i + 1}</span><span class="t" dir="auto">${esc(x.title || "Part " + (i + 1))}</span></a></li>`).join("");
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(name)} | Folio</title><meta property="og:title" content="${esc(name)} | Folio"><meta property="og:description" content="A series in ${ps.length} parts${u ? " by @" + esc(u) : ""} on Folio"><meta name="fc:miniapp" content="${esc(JSON.stringify(embed))}"><style>*{box-sizing:border-box}html,body{margin:0;overflow-x:clip;background:#F4EFE6;color:#1B1A17;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}main{max-width:640px;margin:0 auto;padding:22px 16px 48px}.k{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#6E675C;margin:0 0 6px}h1{font:700 26px/1.2 Georgia,serif;margin:0 0 4px;overflow-wrap:anywhere}.by{color:#6E675C;font-size:14px;margin:0 0 18px;overflow-wrap:anywhere}ol{list-style:none;margin:0;padding:0}li a{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;padding:14px 0;border-top:1px solid #E2D9C9;text-decoration:none;color:inherit}li:last-child a{border-bottom:1px solid #E2D9C9}.n{color:#A8341C;font-weight:700}.t{font-weight:600;overflow-wrap:anywhere;min-width:0}.home{display:inline-block;margin-top:22px;color:#A8341C;font-size:14px}</style></head><body><main><p class="k">Series \u00b7 ${ps.length} ${ps.length === 1 ? "part" : "parts"}</p><h1 dir="auto">${esc(name)}</h1>${u ? `<p class="by">by @${esc(u)}</p>` : ""}<ol>${li}</ol><a class="home" href="/">Folio \u2192</a></main></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(name)} | Folio</title><meta property="og:title" content="${esc(name)} | Folio"><meta property="og:description" content="A series in ${ps.length} parts${u ? " by @" + esc(u) : ""} on Folio"><meta name="fc:miniapp" content="${esc(JSON.stringify(embed))}"><style>*{box-sizing:border-box}html,body{margin:0;overflow-x:clip;background:#F4EFE6;color:#1B1A17;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}main{max-width:640px;margin:0 auto;padding:22px 16px 48px}.k{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#6E675C;margin:0 0 6px}h1{font:700 26px/1.2 Georgia,serif;margin:0 0 4px;overflow-wrap:anywhere}.by{color:#6E675C;font-size:14px;margin:0 0 18px;overflow-wrap:anywhere}ol{list-style:none;margin:0;padding:0}li a{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;padding:14px 0;border-top:1px solid #E2D9C9;text-decoration:none;color:inherit}li:last-child a{border-bottom:1px solid #E2D9C9}.n{color:#A8341C;font-weight:700}.t{font-weight:600;overflow-wrap:anywhere;min-width:0}.home{display:inline-block;margin-top:22px;color:#A8341C;font-size:14px}</style></head><body><main><p class="k">Series \u00b7 ${ps.length} ${ps.length === 1 ? "part" : "parts"}</p><h1 dir="auto">${esc(name)}</h1>${u ? `<p class="by">by @${esc(u)}</p>` : ""}<ol>${li}</ol><a class="home" href="/">Folio \u2192</a></main><script type="module">try{const {sdk}=await Promise.race([import("https://esm.sh/@farcaster/miniapp-sdk@0.4.0"),new Promise((_,j)=>setTimeout(()=>j(1),4000))]);sdk.actions.ready()}catch(e){}</script></body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+}
+
+// Folio level label (2026-11-27, idea by @mehdi-benembarek): the article's own author marks it beginner / intermediate / advanced.
+// D1 table article_level, created at runtime (idempotent). Routes: GET /api/level (all, for lists) | GET /api/level?h= | POST /api/level?h= {level} ("" clears)
+const LEVELS = { beginner: 1, intermediate: 1, advanced: 1 };
+let LV_INIT = null;
+function lvInit(db) { if (!LV_INIT) LV_INIT = db.prepare("CREATE TABLE IF NOT EXISTS article_level (h TEXT PRIMARY KEY, fid INTEGER NOT NULL, level TEXT NOT NULL, at INTEGER)").run().catch(e => { LV_INIT = null; throw e; }); return LV_INIT; }
+export async function handleLevel(req, env, url, deps) {
+  if (url.pathname !== "/api/level") return null;
+  const db = env.DB; if (!db) return json({ m: {} }, 200, { "cache-control": "no-store" });
+  await lvInit(db);
+  const h = (url.searchParams.get("h") || "").toLowerCase();
+  if (req.method === "GET") {
+    if (h) { if (!HRE.test(h)) return json({ error: "bad" }, 400); const r = await db.prepare("SELECT level FROM article_level WHERE h = ?").bind(h).first(); return json({ level: r ? r.level : "" }, 200, { "cache-control": "public, max-age=30" }); }
+    const rs = ((await db.prepare("SELECT h, level FROM article_level ORDER BY at DESC LIMIT 5000").all()).results) || [];
+    const m = {}; for (const r of rs) m[r.h] = r.level;
+    return json({ m }, 200, { "cache-control": "public, max-age=60" });
+  }
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  if (!HRE.test(h)) return json({ error: "bad" }, 400);
+  const fid = await deps.verifyFid(req); if (!fid) return json({ error: "auth" }, 401);
+  let a = null; try { a = await deps.authorOf(h); } catch (e) { a = null; }
+  if (!a || !a.fid) return json({ error: "not found" }, 404);
+  if (+a.fid !== +fid) return json({ error: "not yours" }, 403);
+  let b = {}; try { b = await req.json(); } catch (e) {}
+  const level = String(b.level || "").toLowerCase().trim();
+  if (level && !LEVELS[level]) return json({ error: "level" }, 400);
+  if (!level) { await db.prepare("DELETE FROM article_level WHERE h = ? AND fid = ?").bind(h, fid).run(); return json({ ok: 1, level: "" }); }
+  await db.prepare("INSERT INTO article_level (h, fid, level, at) VALUES (?, ?, ?, ?) ON CONFLICT(h) DO UPDATE SET fid = excluded.fid, level = excluded.level, at = excluded.at").bind(h, fid, level, Date.now()).run();
+  return json({ ok: 1, level });
 }
