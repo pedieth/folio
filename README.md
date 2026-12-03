@@ -6,8 +6,11 @@ a reading layer for long-form writing on farcaster. it finds the articles people
 
 ## what it does
 
-- today, this week and latest feeds ranked by reads, not likes
+- today, this week, latest and zero hour feeds ranked by reads, not likes
 - reader with translation, listen, reading speed and highlights
+- learn tab that turns farcaster articles into short courses
+- gold tick for readers who tip writers
+- gm farcaster tab with a short teaser for each new episode
 - writers tab, following, saved articles and stories
 - daily "who wrote it?" game with a shareable card
 - sticker packs you can drop into a cast
@@ -20,10 +23,14 @@ cloudflare workers · kv · d1 · workers ai · farcaster mini app sdk
 ## layout
 
 - `src/build.js` the worker: api routes and the mini app page
+- `src/hub.mjs` fallback that reads users, casts and articles from a public farcaster hub when the client api is down
 - `src/card.mjs` share card rendering
 - `src/stickers.mjs` sticker images and the sticker routes
 - `src/series.mjs` series pages
 - `src/resvg.mjs` svg to png (wasm not included in the repo)
-- `check.py` regression checks, run before every deploy
 
 secrets (`ADMIN_KEY`, `FC_API_KEY`, account association) live in worker settings and are not in this repo.
+
+## sticker art
+
+the bizarrebeasts pack is drawn by @bizarrebeast and used in folio with permission. its art is not included here and is not covered by this repo.
