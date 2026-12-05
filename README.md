@@ -1,5 +1,9 @@
 # folio
 
+<p align="center">
+  <img src="docs/img/embed.png" alt="Folio" width="640">
+</p>
+
 a reading layer for long-form writing on farcaster. it finds the articles people actually read, ranks them by real reading time, and opens them in a clean reader inside the farcaster mini app.
 
 **live:** [folio.pedieth.workers.dev](https://folio.pedieth.workers.dev)
