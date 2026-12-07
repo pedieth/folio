@@ -1,4 +1,4 @@
-// company list for the jobs crawler (one entry per public job board)
+// generated from /workspace/work/jobs/companies.json (edit that file, then run deploy.sh)
 export default {
  "_note": "Folio Jobs company list. Edit here, then redeploy folio-jobs (deploy.sh). Only vetted, established web3 companies whose own careers page or postings confirm this ATS board.",
  "fresh_days": 14,
@@ -669,6 +669,200 @@ export default {
    "domain": "tenderly.co",
    "sector": "Infra",
    "careers": "https://tenderly.co/careers"
+  },
+  {
+   "id": "chainalysis-careers",
+   "ats": "ashby",
+   "slug": "chainalysis-careers",
+   "name": "Chainalysis",
+   "domain": "chainalysis.com",
+   "sector": "Data",
+   "careers": "https://www.chainalysis.com/careers/job-openings/"
+  },
+  {
+   "id": "chainalysis-government-solutions",
+   "ats": "ashby",
+   "slug": "chainalysis-government-solutions",
+   "name": "Chainalysis Government Solutions",
+   "domain": "chainalysis.com",
+   "sector": "Data",
+   "careers": "https://www.chainalysis.com/careers/job-openings/"
+  },
+  {
+   "id": "galaxydigitalservices",
+   "ats": "greenhouse",
+   "slug": "galaxydigitalservices",
+   "name": "Galaxy Digital",
+   "domain": "galaxy.com",
+   "sector": "Investing",
+   "careers": "https://www.galaxy.com/careers"
+  },
+  {
+   "id": "trust-wallet",
+   "ats": "ashby",
+   "slug": "trust-wallet",
+   "name": "Trust Wallet",
+   "domain": "trustwallet.com",
+   "sector": "Wallets",
+   "careers": "https://trustwallet.com/careers"
+  },
+  {
+   "id": "swissborg",
+   "ats": "lever",
+   "slug": "swissborg",
+   "name": "SwissBorg",
+   "domain": "swissborg.com",
+   "sector": "Exchange",
+   "careers": "https://swissborg.com/careers"
+  },
+  {
+   "id": "matter-labs",
+   "ats": "ashby",
+   "slug": "matter-labs",
+   "name": "Matter Labs (ZKsync)",
+   "domain": "matterlabs.com",
+   "sector": "L1/L2",
+   "careers": "https://jobs.ashbyhq.com/matter-labs"
+  },
+  {
+   "id": "trezor",
+   "ats": "ashby",
+   "slug": "trezor",
+   "name": "Trezor",
+   "domain": "trezor.io",
+   "sector": "Wallets",
+   "careers": "https://trezor.io/careers"
+  },
+  {
+   "id": "tether",
+   "ats": "recruitee",
+   "slug": "tether",
+   "name": "Tether",
+   "domain": "tether.io",
+   "sector": "Payments",
+   "careers": "https://careers.tether.io"
+  },
+  {
+   "id": "bitfinex",
+   "ats": "recruitee",
+   "slug": "bitfinex",
+   "name": "Bitfinex",
+   "domain": "bitfinex.com",
+   "sector": "Exchange",
+   "careers": "https://careers.bitfinex.com"
+  },
+  {
+   "id": "hextrust",
+   "ats": "workable",
+   "slug": "hextrust",
+   "name": "Hex Trust",
+   "domain": "hextrust.com",
+   "sector": "Infra",
+   "careers": "https://www.hextrust.com/company/careers"
+  },
+  {
+   "id": "zero-hash",
+   "ats": "breezy",
+   "slug": "zero-hash",
+   "name": "Zero Hash",
+   "domain": "zerohash.com",
+   "sector": "Infra",
+   "careers": "https://www.zerohash.com/careers"
+  },
+  {
+   "id": "wirex",
+   "ats": "bamboohr",
+   "slug": "wirex",
+   "name": "Wirex",
+   "domain": "wirexapp.com",
+   "sector": "Payments",
+   "careers": "https://www.wirexapp.com/company/careers"
+  },
+  {
+   "id": "cexio",
+   "ats": "bamboohr",
+   "slug": "cexio",
+   "name": "CEX.IO",
+   "domain": "cex.io",
+   "sector": "Exchange",
+   "careers": "https://cex.io/careers"
+  },
+  {
+   "id": "uphold",
+   "ats": "bamboohr",
+   "slug": "uphold",
+   "name": "Uphold",
+   "domain": "uphold.com",
+   "sector": "Exchange",
+   "careers": "https://uphold.com/en-us/resources/careers"
+  },
+  {
+   "id": "mercuryo",
+   "ats": "bamboohr",
+   "slug": "mercuryo",
+   "name": "Mercuryo",
+   "domain": "mercuryo.io",
+   "sector": "Payments",
+   "careers": "https://www.mercuryo.io/career"
+  },
+  {
+   "id": "crystalintelligence",
+   "ats": "teamtailor",
+   "slug": "crystalintelligence",
+   "name": "Crystal Intelligence",
+   "domain": "crystalintelligence.com",
+   "sector": "Data",
+   "careers": "https://crystalintelligence.teamtailor.com"
+  },
+  {
+   "id": "bitrefill",
+   "ats": "teamtailor",
+   "slug": "bitrefill",
+   "name": "Bitrefill",
+   "domain": "bitrefill.com",
+   "sector": "Payments",
+   "careers": "https://careers.bitrefill.com",
+   "feed": "https://careers.bitrefill.com/jobs.rss"
+  },
+  {
+   "id": "coinshares",
+   "ats": "teamtailor",
+   "slug": "coinshares",
+   "name": "CoinShares",
+   "domain": "coinshares.com",
+   "sector": "Investing",
+   "careers": "https://careers.coinshares.com",
+   "feed": "https://careers.coinshares.com/jobs.rss"
+  },
+  {
+   "id": "gnosis",
+   "ats": "personio",
+   "slug": "gnosis",
+   "name": "Gnosis",
+   "domain": "gnosis.io",
+   "sector": "L1/L2",
+   "careers": "https://www.gnosis.io/careers",
+   "exclude": "hiir\\.world|kiez scout"
+  },
+  {
+   "id": "circle",
+   "ats": "phenom",
+   "slug": "circle",
+   "name": "Circle",
+   "domain": "circle.com",
+   "sector": "Payments",
+   "careers": "https://careers.circle.com",
+   "feed": "https://careers.circle.com/widgets",
+   "site": "https://careers.circle.com/us/en"
+  },
+  {
+   "id": "taurusgroup",
+   "ats": "join",
+   "slug": "taurusgroup",
+   "name": "Taurus",
+   "domain": "taurushq.com",
+   "sector": "Infra",
+   "careers": "https://www.taurushq.com/careers/"
   }
  ]
 };

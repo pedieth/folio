@@ -18,7 +18,7 @@ a reading layer for long-form writing on farcaster. it finds the articles people
 - writers tab, following, saved articles and stories
 - daily "who wrote it?" game with a shareable card
 - sticker packs you can drop into a cast
-- jobs: open roles at web3 companies from their own job boards (greenhouse, lever, ashby), only roles posted in the last 14 days and still live, with save, pay when the company lists it, and remote and outside us filters
+- jobs: open roles at web3 companies from their own job boards (greenhouse, lever, ashby, recruitee, workable, breezy, bamboohr, teamtailor, personio, join and circle's careers site), only roles posted in the last 14 days and still live, with save, pay when the company lists it, and remote and outside us filters
 - report button and takedown flow
 
 ## stack

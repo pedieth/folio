@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<workzag-jobs>
+
+<position>
+    <id>2920696</id>
+    <office>Germany (Berlin)</office>
+    <department>Business Development</department>
+    <name>Kiez Scout (m/w/d) bei hiir.world · Berlin-Kreuzberg · 20 Stunden pro Woche</name>
+    
+    
+    <employmentType>temporary</employmentType>
+    <seniority>entry-level</seniority>
+    <schedule>part-time</schedule>
+    <occupation>general_and_other_business_and_strategic_management</occupation>
+    <occupationCategory>business_and_strategic_development</occupationCategory>
+    <createdAt>2026-12-03T16:55:27+00:00</createdAt>
+    <applyUrl>https://gnosis.jobs.personio.com/job/2920696</applyUrl>
+</position>
+
+<position>
+    <id>2920480</id>
+    <office>Remote</office>
+    <additionalOffices>
+        <office>Portugal (Remote)</office>
+    </additionalOffices>
+    <department>Gnosis Pay</department>
+    <name>Marketing Lead (Remote from Europe)</name>
+    
+    
+    <employmentType>freelance</employmentType>
+    <seniority>experienced</seniority>
+    <schedule>full-time</schedule>
+    <yearsOfExperience>2-5</yearsOfExperience>
+    <occupation>general_and_other_marketing_and_product</occupation>
+    <occupationCategory>marketing_and_product</occupationCategory>
+    <createdAt>2026-12-03T15:28:40+00:00</createdAt>
+    <applyUrl>https://gnosis.jobs.personio.com/job/2920480</applyUrl>
+</position>
+
+<position>
+    <id>2001608</id>
+    <office>Remote</office>
+    <additionalOffices>
+        <office>Portugal (Remote)</office>
+    </additionalOffices>
+    <department>Gnosis Pay</department>
+    <recruitingCategory>Contractor</recruitingCategory>
+    <name>Senior DevOps Engineer (Remote from Europe)</name>
+    
+    
+    <employmentType>freelance</employmentType>
+    <seniority>experienced</seniority>
+    <schedule>full-time</schedule>
+    <yearsOfExperience>5-7</yearsOfExperience>
+    <keywords>terraform,cloud devops,GCP ,GCP Infrastructure,googlecloud,kubernetes</keywords>
+    <occupation>general_and_other_it_software</occupation>
+    <occupationCategory>it_software</occupationCategory>
+    <createdAt>2025-03-04T10:28:27+00:00</createdAt>
+    <applyUrl>https://gnosis.jobs.personio.com/job/2001608</applyUrl>
+</position>
+
+<position>
+    <id>2897281</id>
+    <office>Remote</office>
+    <additionalOffices>
+        <office>Portugal (Remote)</office>
+    </additionalOffices>
+    <department>Gnosis Pay</department>
+    <recruitingCategory>Contractor</recruitingCategory>
+    <name>Senior Security Engineer (Remote from Europe)</name>
+    
+    
+    <employmentType>freelance</employmentType>
+    <seniority>experienced</seniority>
+    <schedule>full-time</schedule>
+    <keywords>security,cybersecurity,devops,Threat modeling</keywords>
+    <occupation>general_and_other_engineering</occupation>
+    <occupationCategory>engineering</occupationCategory>
+    <createdAt>2026-11-19T16:00:01+00:00</createdAt>
+    <applyUrl>https://gnosis.jobs.personio.com/job/2897281</applyUrl>
+</position>
+
+</workzag-jobs>
