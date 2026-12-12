@@ -31,6 +31,7 @@ cloudflare workers · kv · d1 · workers ai · farcaster mini app sdk
 - `src/hub.mjs` fallback that reads users, casts and articles from a public farcaster hub when the client api is down
 - `src/card.mjs` share card rendering
 - `src/stickers.mjs` sticker images and the sticker routes
+- `stickers/upload-animated.sh` uploads the animated gm farcaster stickers, which live in kv instead of the bundle
 - `src/series.mjs` series pages
 - `src/stocks.mjs` stock quotes shown inside articles
 - `src/siwe.mjs` sign-in with ethereum signature checks (bundled)
