@@ -32,6 +32,8 @@ cloudflare workers · kv · d1 · workers ai · farcaster mini app sdk
 - `src/card.mjs` share card rendering
 - `src/stickers.mjs` sticker images and the sticker routes
 - `src/series.mjs` series pages
+- `src/stocks.mjs` stock quotes shown inside articles
+- `src/siwe.mjs` sign-in with ethereum signature checks (bundled)
 - `src/resvg.mjs` svg to png (wasm not included in the repo)
 - `jobs/` the jobs crawler, a separate worker that reads public job boards every 30 minutes and stores roles in d1 (`companies.mjs` is the board list)
 
