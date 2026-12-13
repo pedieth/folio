@@ -125,9 +125,14 @@ function pgUrlOf(c) {
   for (const u of String(c.text || "").match(/https?:\/\/(?:www\.)?paragraph\.(?:com|xyz)\/\S+/gi) || []) if (PG_RE.test(u)) return u.split(/[?#]/)[0];
   return null;
 }
+// audit 2026-12-13: a long cast that starts with Folio's own share line ("Just finished \u201CX\u201D by @u on Folio Learn.") takes X as its title,
+// so it is not listed under the share text and the one-copy-per-title rule folds it into the original article.
+const FOLIO_SHARE_RE = /^\s*just finished\s+["\u201C\u201D]([^\n]{4,200}?)["\u201C\u201D]\s+by\s+@[\w.-]+\s+on folio learn\.?\s*$/i;
+const unShare = t => { const m = String(t == null ? "" : t).match(FOLIO_SHARE_RE); return m ? m[1].trim() : t; };
 const tClean = t => String(t || "").replace(/[*_`#>]+/g, "").replace(/^(\s*@[\w.-]+[,:]?)+\s*/, "").replace(/\s+/g, " ").trim();
 function lcSplit(text) {
   let t = String(text || "").trim();
+  { const nl0 = t.indexOf("\n"); if (nl0 > 0) { const f0 = t.slice(0, nl0), u0 = unShare(f0); if (u0 !== f0) t = u0 + t.slice(nl0); } } // audit 2026-12-13: F1
   while (true) { const nl = t.indexOf("\n"); const f = tClean(nl > 0 ? t.slice(0, nl) : t); if (f.length >= 8 || nl < 0) break; t = t.slice(nl + 1).trim(); }
   const nl = t.indexOf("\n"); const first = tClean(nl > 0 ? t.slice(0, nl) : t);
   if (first.length <= 120 && nl > 0) return { title: first, body: t.slice(nl + 1).trim() };
@@ -230,6 +235,8 @@ async function discover(env, dry, seed) {
     }
   };
   const jobs = [];
+  idx.tr = idx.tr || {}; // 2026-12-13: team pieces the old prune dropped; the worker re-fetches each one (at most 3 tries), then never again
+  if (!dry) for (const [h, ts] of Object.entries(TEAM_RESTORE)) { if (idx.items[h] || (idx.tr[h] || 0) >= 3) continue; idx.tr[h] = (idx.tr[h] || 0) + 1; idx.items[h] = { h, ts, title: "", cover: null, a: { fid: 0, u: "", n: "", p: null, f: 0, pro: false }, l: 0, r: 0, rp: 0, q: 0, v: 0, seen: now, emb: 1, stub: 1 }; }
   const only = !!(seed && seed.enrichOnly);
   if (seed) {
     for (const f of seed.writers || []) addWriter(+f);
@@ -358,7 +365,9 @@ async function discover(env, dry, seed) {
   }));
   // reader counts from Folio itself (KV reads only, recent items)
   await Promise.all(Object.values(idx.items).filter(x => now - x.ts < 8 * DAY).slice(0, 600).map(async x => { const c = await env.KV.get("rd:" + x.h, "json"); if (c) { x.op = c.o || 0; x.rd = c.d || 0; x.rs = c.rs || 0; x.rn = c.rn || 0; x.hc = c.hc || 0; } }));
-  for (const [k, x] of Object.entries(idx.items)) { if (now - x.ts > 30 * DAY || x.dead) delete idx.items[k]; }
+  const tkeep = teamKeep(idx); // 2026-12-13: newest public piece per team account outlives the 30-day prune (feed.team has no age limit); kept old ones carry tk and stay out of every other list
+  for (const [k, x] of Object.entries(idx.items)) { if (tkeep.has(k) && now - x.ts > 30 * DAY) { x.tk = 1; continue; } if (x.tk) delete x.tk; if (now - x.ts > 30 * DAY || x.dead) delete idx.items[k]; }
+  for (const h in TEAM_RESTORE) if (idx.items[h] && idx.items[h].meta === 1) idx.tr[h] = 9;
   idx.writers = [...writers].slice(-WRITERS_MAX);
   idx.authors = pool.filter(f => !fanSet.has(f)).slice(-POOL_MAX);
   idx.fans = fans.filter(f => !writers.has(f)).slice(-FANS_MAX);
@@ -378,6 +387,7 @@ function score(x, now) {
 const MIN_WORDS = 80; // short pieces are dropped everywhere
 // a cast Farcaster answers for with an empty thread is deleted; two misses in a row hide it, a later hit brings it back
 function goneMark(x, cs) { if (!x || !Array.isArray(cs)) return; if (cs.some(c => c && c.hash === x.h)) { delete x.miss; delete x.gone; return; } x.miss = (x.miss || 0) + 1; if (x.miss >= 2) x.gone = Date.now(); }
+function isGoneH(h, idx) { h = String(h || "").toLowerCase(); if (GONE.has(h)) return true; const x = idx && idx.items && idx.items[h]; return !!(x && x.gone); } // audit 2026-12-13: F2, one check for every route that shows an article
 const GONE = new Set(["0x51b157a4b0d85a04f36a7b17c944734b7440e10b", "0x8e1798ff1fabec8b06fad25a818c7f8ea07119df"]); // casts not available on Farcaster, kept out of every list (Pedi 2026-11-22)
 const RANKED = "Ranked daily by reads, ratings, highlights, likes, recasts, replies and quotes.";
 // no engagement / low-trust accounts only show in Latest
@@ -393,11 +403,13 @@ function demoteFC(arr) { const out = arr.slice(); const fc = out.filter((x, i) =
 const PIN_FIDS = [1143161]; // @nikkiwordsmith, asked by Pedi 2026-11-15
 function top1(arr, n) { const out = [], by = {}; for (const x of arr) { if (out.length >= n) break; const f = x.a && x.a.fid, o = by[f]; if (!o) { by[f] = x; out.push(x); } else if (x.ts > o.ts) { out.splice(out.indexOf(o), 1); by[f] = x; out.push(x); } } return out; }
 const TEAM_FIDS = [1, 16447]; const isTeam = x => x.a && TEAM_FIDS.includes(x.a.fid);
+const TEAM_RESTORE = { "0xd59f6618f8af7f77242fe48b1f9b87401c23054f": 1794539016000 }; // "Introducing Farcaster Articles!" (fid 1), dropped by the 30-day prune 2026-12-13 03:04 UTC
+function teamKeep(idx) { const all = publicItems(idx, true), k = new Set(); for (const f of TEAM_FIDS) { const t = all.filter(x => x.a && x.a.fid === f).sort((a, b) => b.ts - a.ts)[0]; if (t) k.add(t.h); } return k; }
 function todayList(items, now) { return demoteFC(top1(items.filter(x => x._g && !isTeam(x) && now - x.ts < 3 * DAY).sort((a, b) => b.hot - a.hot), 10)); }
 
-function publicItems(idx) {
+function publicItems(idx, withKept) {
   const now = Date.now();
-  const out = Object.values(idx.items).map(x => { if (x.k === "lc") { const t = tClean(x.title); if (t !== x.title) x = { ...x, title: t.length >= 8 ? t : (x.prev || "").slice(0, 90).replace(/\s+\S*$/, "") + "\u2026" }; } return x; }).filter(x => !GONE.has(x.h) && !x.gone && x.meta === 1 && (x.words || 0) >= MIN_WORDS && (x.title || "").trim() && x.a && x.a.fid && !spammy(x)).map(x => {
+  const out = Object.values(idx.items).filter(x => withKept || !x.tk).map(x => { if (x.k === "lc") { const t = tClean(unShare(x.title)); if (t !== x.title) x = { ...x, title: t.length >= 8 ? t : (x.prev || "").slice(0, 90).replace(/\s+\S*$/, "") + "\u2026" }; } return x; }).filter(x => !GONE.has(x.h) && !x.gone && x.meta === 1 && (x.words || 0) >= MIN_WORDS && (x.title || "").trim() && x.a && x.a.fid && !spammy(x)).map(x => {
     const s = score(x, now);
     return { h: x.h, ts: x.ts, title: noLone(x.title), cover: x.cover, prev: noLone(x.prev), min: x.min, topic: x.topic, a: x.a, l: x.l, r: x.r, rp: x.rp, q: x.q || 0, v: x.v || 0, rs: x.rs || 0, rn: x.rn || 0, ...(x.k === "pg" ? { pg: 1 } : {}), ...(x.k === "lc" ? { lc: 1 } : {}), hc: x.hc || 0, rd: x.rd || 0, hot: s.hot, top: s.top };
   });
@@ -440,7 +452,10 @@ async function feed(env, url, ctx) {
   let nvPool = nvF(3); if (!nvPool.length) nvPool = nvF(7); // Pedi 2026-11-26: no new writer in 3 days, look back 7 so the box does not vanish
   const nvOff = nvPool.length ? Math.floor(now / (3 * 3600e3)) % nvPool.length : 0;
   const nv = nvPool.length <= 2 ? nvPool : [nvPool[nvOff], nvPool[(nvOff + 1) % nvPool.length]];
-  const team = TEAM_FIDS.map(f => items.filter(x => x.a && x.a.fid === f) /* 2026-11-20: no age limit, newest per team account replaces the previous */.sort((a, b) => b.ts - a.ts)[0]).filter(Boolean);
+  // 2026-11-20: no age limit, newest per team account replaces the previous. 2026-12-13: also pieces kept past the 30-day prune (tk), and KV teamlast:<fid> in case the index ever loses it
+  let tPool = items; if (Object.values(idx.items).some(x => x.tk)) { tPool = publicItems(idx, true); try { const ra = (await env.KV.get("rtall", "json")) || {}; for (const x of tPool) { const v = ra[x.h]; if (v) { x.rs = v[0]; x.rn = v[1]; } } } catch (e) {} for (const x of tPool) { if (x.rn > 0) { x.rs = Math.round(x.rs / x.rn * 10) / 10; x.rn = 1; } else { x.rs = 0; x.rn = 0; } } }
+  const team = [];
+  for (const f of TEAM_FIDS) { let t = tPool.filter(x => x.a && x.a.fid === f).sort((a, b) => b.ts - a.ts)[0]; try { const G = globalThis.__teamLast || (globalThis.__teamLast = {}); if (!t || G[f] !== t.h) { const s = await env.KV.get("teamlast:" + f, "json"); if (s && s.h && s.a && s.a.fid === f && !isGoneH(s.h, idx) && (!t || s.ts > t.ts)) t = s; else if (t) { if (!s || s.h !== t.h) { if (!isPreview(env)) await env.KV.put("teamlast:" + f, JSON.stringify(t)); } G[f] = t.h; } } } catch (e) {} if (t) team.push(t); }
   const fresh = !idx.updated || now - idx.updated < 6 * 3600e3; // never cache a stale index (stale feed bug 2026-11-20)
   const res = J({ today, nv, team, week, latest, writers, count: items.length, updated: idx.updated || now }, 200, { "cache-control": fresh ? "public, max-age=30, s-maxage=120" : "no-store" });
   if (fresh) ctx.waitUntil(cache.put(ck, res.clone()));
@@ -1064,10 +1079,13 @@ async function ogData(u, w) {
     return "data:" + ct + ";base64," + btoa(bin);
   } catch (e) { return null; }
 }
-async function rankToday(env, h) {
-  const idx = await loadIndex(env);
-  const i = todayList(publicItems(idx), Date.now()).slice(0, 10).findIndex(x => x.h === h);
-  return { rank: i < 0 ? 0 : i + 1, x: idx.items[h] };
+async function rankToday(env, h, origin, ctx) {
+  // audit 2026-12-13: F4. Rank comes from the same Today list the feed shows (streak boost + pinned writer), not a re-sort that skips them.
+  const idx = await loadIndex(env); const hl = String(h || "").toLowerCase();
+  let i = -2;
+  if (origin) { try { const j = await (await feed(env, new URL(origin + "/api/feed"), ctx || { waitUntil() {} })).json(); if (j && Array.isArray(j.today)) i = j.today.slice(0, 10).findIndex(x => x && String(x.h).toLowerCase() === hl); } catch (e) {} }
+  if (i === -2) i = todayList(publicItems(idx), Date.now()).slice(0, 10).findIndex(x => x.h === h);
+  return { rank: i < 0 ? 0 : i + 1, x: idx.items[h] || idx.items[hl], idx };
 }
 const qnorm = s => String(s || "").replace(/\]\([^)]*\)/g, "").replace(/https?:\/\/\S+/g, "").replace(/[*_`#>\[\]()~\\|"\u201C\u201D\u2018\u2019']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 async function quoteCard(env, h, t, ctx) {
@@ -1153,7 +1171,8 @@ async function coverCard(env, fid, f, ctx) {
 }
 async function ogCard(env, h, ctx) {
   if (!/^0x[0-9a-fA-F]{40,64}$/.test(h)) return new Response("bad", { status: 400 });
-  const { rank, x } = await rankToday(env, h);
+  const { rank, x, idx } = await rankToday(env, h, env.ORIGIN || PROD, ctx);
+  if (isGoneH(h, idx)) { const v = await env.KV.get("img:embed.png", "arrayBuffer"); return new Response(v, { headers: { "content-type": "image/png", "cache-control": "public, max-age=300" } }); } // audit 2026-12-13: F2
   const key = "og:" + h + ":" + rank;
   const hit = await env.KV.get(key, "arrayBuffer");
   const H = { "content-type": "image/png", "cache-control": "public, max-age=3600" };
@@ -1197,14 +1216,15 @@ async function gameCard(env, fid, url, ctx) {
     return new Response(v, { headers: { "content-type": "image/png", "cache-control": "public, max-age=300" } });
   }
 }
-async function page(env, origin, url) {
+async function page(env, origin, url, ctx, req) {
   const a = url.searchParams.get("a");
   let title = "Folio: the best long reads on Farcaster", desc = RANKED + " Read any article in your own language.", img = origin + "/img/embed.png", btn = "Read today's best", target = origin + "/";
   if (a && /^0x[0-9a-fA-F]{40,64}$/.test(a)) {
     try {
+      if (isGoneH(a, await loadIndex(env))) throw new Error("gone"); // audit 2026-12-13: F2
       const b = await getBody(env, a);
       title = b.article.title + " | Folio"; desc = (b.article.previewText || "").slice(0, 180); btn = "Read article"; target = origin + "/?a=" + a;
-      const rk = (await rankToday(env, a)).rank; img = origin + "/og/" + a + ".png?r=" + rk;
+      const rk = (await rankToday(env, a, origin, ctx)).rank; img = origin + "/og/" + a + ".png?r=" + rk;
       const qt = (url.searchParams.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 280); if (qt.length >= 8 && qnorm(b.article.body).includes(qnorm(qt))) { img = origin + "/q/" + a + ".png?t=" + encodeURIComponent(qt); btn = "Read article"; desc = "\u201C" + qt + "\u201D"; }
     } catch (e) {}
   }
@@ -1223,12 +1243,28 @@ async function page(env, origin, url) {
   if (!a && slf && /^[0-9a-f]{6,24}$/.test(slf)) { try { const m = await slMeta(env, origin, slf); if (m) ({ title, desc, img, btn, target } = m); } catch (e) {} }
   const embed = { version: "1", imageUrl: img, button: { title: btn, action: { type: "launch_miniapp", name: APP_NAME, url: target, splashImageUrl: origin + "/img/splash.png", splashBackgroundColor: "#F4EFE6" } } };
   const embedFrame = { ...embed, button: { ...embed.button, action: { ...embed.button.action, type: "launch_frame" } } };
-  return new Response(HTML.replace("<!--HEAD-->", () =>
-    `<title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${(a && (img.includes("/og/") || img.includes("/q/"))) || img.includes("/cover/") || img.includes("/gc/") || img.includes("/zh/") || img.includes("/stickers/") ? img : origin + "/img/og.png"}"><meta name="twitter:card" content="summary_large_image"><meta name="fc:miniapp" content='${esc(JSON.stringify(embed)).replace(/'/g, "&#39;")}'><meta name="fc:frame" content='${esc(JSON.stringify(embedFrame)).replace(/'/g, "&#39;")}'>`),
-    { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, must-revalidate" } });
+  const body = HTML.replace("<!--HEAD-->", () =>
+    `<title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${(a && (img.includes("/og/") || img.includes("/q/"))) || img.includes("/cover/") || img.includes("/gc/") || img.includes("/zh/") || img.includes("/stickers/") ? img : origin + "/img/og.png"}"><meta name="twitter:card" content="summary_large_image"><meta name="fc:miniapp" content='${esc(JSON.stringify(embed)).replace(/'/g, "&#39;")}'><meta name="fc:frame" content='${esc(JSON.stringify(embedFrame)).replace(/'/g, "&#39;")}'>`);
+  // audit 2026-12-13: F8. Same no-cache policy, but a revalidation now gets a 304 instead of the whole page again.
+  const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(body)); const etag = '"' + [...new Uint8Array(d)].slice(0, 12).map(b => b.toString(16).padStart(2, "0")).join("") + '"';
+  const H = { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, must-revalidate", etag };
+  const inm = req && req.headers && req.headers.get("if-none-match");
+  if (inm && inm.split(/\s*,\s*/).some(t => t.replace(/^W\//, "") === etag)) return new Response(null, { status: 304, headers: H });
+  return new Response(body, { headers: H });
 }
 
-async function qaFid(req, url) { const a = req.headers.get("authorization") || ""; if (!a.startsWith("Bearer ")) return 0; const v = new URL("https://auth.farcaster.xyz/verify-jwt"); v.searchParams.set("token", a.slice(7)); v.searchParams.set("domain", url.hostname); try { const r = await fetch(v); if (r.status !== 200) return 0; const j = await r.json(); return +j.sub || 0; } catch (e) { return 0; } } async function seenApi(env, req, url) { const h = (url.searchParams.get("h") || "").toLowerCase(); if (!/^0x[0-9a-f]{40,64}$/.test(h)) return J({ error: "bad" }, 400); const fid = await qaFid(req, url); if (!fid) return J({ error: "auth" }, 401); const idx = await loadIndex(env); const x = idx.items[h]; let af = x && x.a ? x.a.fid : 0; if (!af) { try { const b = await getBody(env, h); af = b.author.fid; } catch (e) {} } const pre = "sn:" + h + ":"; if (req.method === "POST") { if (!af || fid === af) return J({ ok: 1 }); try { await urAdd(env, fid, h, x); } catch (e) {} const k = pre + fid; const old = await env.KV.getWithMetadata(k); if (old && old.value !== null && old.metadata && Date.now() - (old.metadata.ts || 0) < 6 * 3600000) return J({ ok: 1 }); let b = {}; try { b = await req.json(); } catch (e) {} let u = String(b.u || ""), n = String(b.n || ""), pf = String(b.p || ""); try { const j = await fcGet("/v2/user?fid=" + fid); const us = j && j.result && j.result.user; if (us && us.fid === fid) { u = us.username || ""; n = us.displayName || ""; pf = (us.pfp && us.pfp.url) || ""; } } catch (e) {} const md = { u: u.slice(0, 40), n: n.slice(0, 60), p: pf.startsWith("https://") ? pf.slice(0, 400) : "", ts: Date.now() }; if (!isPreview(env)) await env.KV.put(k, "1", { metadata: md, expirationTtl: 90 * 86400 }); return J({ ok: 1 }); } if (fid !== af) return J({ error: "forbidden" }, 403); const m = new Map(); let cur; for (let i = 0; i < 5; i++) { const r = await env.KV.list({ prefix: pre, cursor: cur, limit: 1000 }); for (const k of r.keys) { const f = +k.name.slice(pre.length); const d = k.metadata || {}; if (f) m.set(f, { f, u: d.u || "", n: d.n || "", p: d.p || "", ts: d.ts || 0 }); } if (r.list_complete || !r.cursor) break; cur = r.cursor; } const legacy = (await env.KV.get("seen:" + h, "json")) || (h !== url.searchParams.get("h") ? (await env.KV.get("seen:" + url.searchParams.get("h"), "json")) : null) || []; for (const v of legacy) { const o = m.get(v.f); if (!o) m.set(v.f, v); else if (!o.ts || (v.ts || 0) > o.ts) m.set(v.f, { ...v, ...(o.n || o.u ? { u: o.u, n: o.n, p: o.p } : {}), ts: Math.max(v.ts || 0, o.ts || 0) }); } const rt = (await env.KV.get("rt:" + h, "json")) || { v: {}, m: {} }; for (const [fs, sv] of Object.entries(rt.v || {})) { const f = +fs; const mm = (rt.m && rt.m[fs]) || {}; const o = m.get(f); if (o) o.s = sv; else m.set(f, { f, u: mm.u || "", n: mm.n || "", p: mm.p || "", ts: mm.ts || 0, s: sv }); } const items = [...m.values()].sort((p, q) => (q.ts || 0) - (p.ts || 0)); return J({ items, n: items.length }, 200, { "cache-control": "private, no-store" }); } async function rdSet(env, h, f) { const k = "rd:" + h; const c = (await env.KV.get(k, "json")) || { o: 0, d: 0 }; f(c); if (!isPreview(env)) await env.KV.put(k, JSON.stringify(c), { expirationTtl: 40 * 86400 }); } async function rateApi(env, req, url) { const h = url.searchParams.get("h") || ""; if (!/^0x[0-9a-fA-F]{40,64}$/.test(h)) return J({ error: "bad" }, 400); const k = "rt:" + h; const o = (await env.KV.get(k, "json")) || { s: 0, n: 0, v: {} }; if (req.method === "POST") { const fid = await qaFid(req, url); if (!fid) return J({ error: "auth" }, 401); let b = {}; try { b = await req.json(); } catch (e) {} const s = Math.round(+b.s); if (!(s >= 0 && s <= 5)) return J({ error: "bad" }, 400); const idx = await loadIndex(env); const x = idx.items[h]; let af = x && x.a ? x.a.fid : 0; if (!af) { try { const bd = await getBody(env, h); af = bd.author.fid; } catch (e) {} } if (fid === af) return J({ error: "own" }, 403); const p = o.v[fid] || 0; if (p) { o.s -= p; o.n -= 1; } if (s === 0) { delete o.v[fid]; if (o.m) delete o.m[fid]; if (!isPreview(env)) { await env.KV.put(k, JSON.stringify(o)); await rdSet(env, h, c => { c.rs = o.s; c.rn = o.n; }); try { const ra = (await env.KV.get("rtall", "json")) || {}; if (o.n > 0) ra[h] = [o.s, o.n]; else delete ra[h]; await env.KV.put("rtall", JSON.stringify(ra)); await caches.default.delete(new Request(url.origin + "/api/feed?k=3")); } catch (e) {} } return J({ a: o.n ? Math.round(o.s / o.n * 10) / 10 : 0, n: o.n ? 1 : 0, m: 0 }); } o.v[fid] = s; o.s += s; o.n += 1; o.m = o.m || {}; if (!o.m[fid]) { let md = { u: "", n: "", p: "" }; try { const j = await fcGet("/v2/user?fid=" + fid); const us = j && j.result && j.result.user; if (us && us.fid === fid) md = { u: (us.username || "").slice(0, 40), n: (us.displayName || "").slice(0, 60), p: ((us.pfp && us.pfp.url) || "").startsWith("https://") ? us.pfp.url.slice(0, 400) : "" }; } catch (e) {} o.m[fid] = md; } o.m[fid].ts = Date.now(); if (!isPreview(env)) { await env.KV.put(k, JSON.stringify(o)); await rdSet(env, h, c => { c.rs = o.s; c.rn = o.n; }); try { const ra = (await env.KV.get("rtall", "json")) || {}; ra[h] = [o.s, o.n]; await env.KV.put("rtall", JSON.stringify(ra)); await caches.default.delete(new Request(url.origin + "/api/feed?k=3")); } catch (e) {} if (af && p !== s) { try { const subs = (await env.KV.get("subs", "json")) || {}; const d = subs[af]; if (d) { const who = o.m[fid].u ? "@" + o.m[fid].u : "A reader"; const tt = (x && x.title) || "your piece"; await fetch(d.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ notificationId: ("folio-r-" + h.slice(2, 14) + "-" + fid + "-" + s).slice(0, 128), title: ("\u2605".repeat(s) + " on your piece").slice(0, 32), body: (who + " rated \u201C" + tt + "\u201D " + s + "/5").slice(0, 128), targetUrl: url.origin + "/?a=" + h, tokens: [d.token] }) }); } } catch (e) {} } } return J({ a: o.n ? Math.round(o.s / o.n * 10) / 10 : 0, n: o.n ? 1 : 0, m: s }); } return J({ a: o.n ? Math.round(o.s / o.n * 10) / 10 : 0, n: o.n ? 1 : 0 }, 200, { "cache-control": "no-store" }); } async function hlIndex(env) { let ix = await env.KV.get("hlx", "json"); if (ix) return ix; ix = []; try { const ls = await env.KV.list({ prefix: "hl:", limit: 200 }); for (const k of ls.keys.slice(0, 40)) { const l = (await env.KV.get(k.name, "json")) || []; for (const x of l) if (x.f && x.f.length) ix.push({ h: k.name.slice(3), t: x.t, c: x.f.length }); } if (!isPreview(env)) await env.KV.put("hlx", JSON.stringify(ix)); } catch (e) {} return ix; }
+// audit 2026-12-13: F6. A verified token is remembered in this isolate until it expires (max 10 min); concurrent calls share one check. Failures are never cached.
+const QA_C = globalThis.__qaC || (globalThis.__qaC = new Map());
+function qaExp(tok) { try { const p = tok.split(".")[1]; const j = JSON.parse(atob(p.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((p.length + 3) % 4))); return +j.exp || 0; } catch (e) { return 0; } }
+async function qaVerify(tok, host) { const v = new URL("https://auth.farcaster.xyz/verify-jwt"); v.searchParams.set("token", tok); v.searchParams.set("domain", host); try { const r = await fetch(v); if (r.status !== 200) return { fid: 0 }; const j = await r.json(); return { fid: +j.sub || 0, exp: +j.exp || qaExp(tok) }; } catch (e) { return { fid: 0 }; } }
+async function qaFid(req, url) { const a = req.headers.get("authorization") || ""; if (!a.startsWith("Bearer ")) return 0; const tok = a.slice(7), key = url.hostname + " " + tok, now = Date.now();
+  const c = QA_C.get(key); if (c && c.until > now) return c.p ? (await c.p).fid : c.fid;
+  const p = qaVerify(tok, url.hostname); QA_C.set(key, { until: now + 30000, p });
+  const r = await p;
+  const until = r.fid ? Math.min(now + 600000, r.exp ? r.exp * 1000 - 5000 : now + 60000) : 0;
+  if (until > Date.now()) QA_C.set(key, { fid: r.fid, until }); else QA_C.delete(key);
+  if (QA_C.size > 1000) for (const k of QA_C.keys()) { QA_C.delete(k); if (QA_C.size <= 800) break; }
+  return r.fid; } async function seenApi(env, req, url) { const h = (url.searchParams.get("h") || "").toLowerCase(); if (!/^0x[0-9a-f]{40,64}$/.test(h)) return J({ error: "bad" }, 400); const fid = await qaFid(req, url); if (!fid) return J({ error: "auth" }, 401); const idx = await loadIndex(env); const x = idx.items[h]; let af = x && x.a ? x.a.fid : 0; if (!af) { try { const b = await getBody(env, h); af = b.author.fid; } catch (e) {} } const pre = "sn:" + h + ":"; if (req.method === "POST") { if (!af || fid === af) return J({ ok: 1 }); try { await urAdd(env, fid, h, x); } catch (e) {} const k = pre + fid; const old = await env.KV.getWithMetadata(k); if (old && old.value !== null && old.metadata && Date.now() - (old.metadata.ts || 0) < 6 * 3600000) return J({ ok: 1 }); let b = {}; try { b = await req.json(); } catch (e) {} let u = String(b.u || ""), n = String(b.n || ""), pf = String(b.p || ""); try { const j = await fcGet("/v2/user?fid=" + fid); const us = j && j.result && j.result.user; if (us && us.fid === fid) { u = us.username || ""; n = us.displayName || ""; pf = (us.pfp && us.pfp.url) || ""; } } catch (e) {} const md = { u: u.slice(0, 40), n: n.slice(0, 60), p: pf.startsWith("https://") ? pf.slice(0, 400) : "", ts: Date.now() }; if (!isPreview(env)) await env.KV.put(k, "1", { metadata: md, expirationTtl: 90 * 86400 }); return J({ ok: 1 }); } if (fid !== af) return J({ error: "forbidden" }, 403); const m = new Map(); let cur; for (let i = 0; i < 5; i++) { const r = await env.KV.list({ prefix: pre, cursor: cur, limit: 1000 }); for (const k of r.keys) { const f = +k.name.slice(pre.length); const d = k.metadata || {}; if (f) m.set(f, { f, u: d.u || "", n: d.n || "", p: d.p || "", ts: d.ts || 0 }); } if (r.list_complete || !r.cursor) break; cur = r.cursor; } const legacy = (await env.KV.get("seen:" + h, "json")) || (h !== url.searchParams.get("h") ? (await env.KV.get("seen:" + url.searchParams.get("h"), "json")) : null) || []; for (const v of legacy) { const o = m.get(v.f); if (!o) m.set(v.f, v); else if (!o.ts || (v.ts || 0) > o.ts) m.set(v.f, { ...v, ...(o.n || o.u ? { u: o.u, n: o.n, p: o.p } : {}), ts: Math.max(v.ts || 0, o.ts || 0) }); } const rt = (await env.KV.get("rt:" + h, "json")) || { v: {}, m: {} }; for (const [fs, sv] of Object.entries(rt.v || {})) { const f = +fs; const mm = (rt.m && rt.m[fs]) || {}; const o = m.get(f); if (o) o.s = sv; else m.set(f, { f, u: mm.u || "", n: mm.n || "", p: mm.p || "", ts: mm.ts || 0, s: sv }); } const items = [...m.values()].sort((p, q) => (q.ts || 0) - (p.ts || 0)); return J({ items, n: items.length }, 200, { "cache-control": "private, no-store" }); } async function rdSet(env, h, f) { const k = "rd:" + h; const c = (await env.KV.get(k, "json")) || { o: 0, d: 0 }; f(c); if (!isPreview(env)) await env.KV.put(k, JSON.stringify(c), { expirationTtl: 40 * 86400 }); } async function rateApi(env, req, url) { const h = url.searchParams.get("h") || ""; if (!/^0x[0-9a-fA-F]{40,64}$/.test(h)) return J({ error: "bad" }, 400); const k = "rt:" + h; const o = (await env.KV.get(k, "json")) || { s: 0, n: 0, v: {} }; if (req.method === "POST") { const fid = await qaFid(req, url); if (!fid) return J({ error: "auth" }, 401); let b = {}; try { b = await req.json(); } catch (e) {} const s = Math.round(+b.s); if (!(s >= 0 && s <= 5)) return J({ error: "bad" }, 400); const idx = await loadIndex(env); const x = idx.items[h]; let af = x && x.a ? x.a.fid : 0; if (!af) { try { const bd = await getBody(env, h); af = bd.author.fid; } catch (e) {} } if (fid === af) return J({ error: "own" }, 403); const p = o.v[fid] || 0; if (p) { o.s -= p; o.n -= 1; } if (s === 0) { delete o.v[fid]; if (o.m) delete o.m[fid]; if (!isPreview(env)) { await env.KV.put(k, JSON.stringify(o)); await rdSet(env, h, c => { c.rs = o.s; c.rn = o.n; }); try { const ra = (await env.KV.get("rtall", "json")) || {}; if (o.n > 0) ra[h] = [o.s, o.n]; else delete ra[h]; await env.KV.put("rtall", JSON.stringify(ra)); await caches.default.delete(new Request(url.origin + "/api/feed?k=3")); } catch (e) {} } return J({ a: o.n ? Math.round(o.s / o.n * 10) / 10 : 0, n: o.n ? 1 : 0, m: 0 }); } o.v[fid] = s; o.s += s; o.n += 1; o.m = o.m || {}; if (!o.m[fid]) { let md = { u: "", n: "", p: "" }; try { const j = await fcGet("/v2/user?fid=" + fid); const us = j && j.result && j.result.user; if (us && us.fid === fid) md = { u: (us.username || "").slice(0, 40), n: (us.displayName || "").slice(0, 60), p: ((us.pfp && us.pfp.url) || "").startsWith("https://") ? us.pfp.url.slice(0, 400) : "" }; } catch (e) {} o.m[fid] = md; } o.m[fid].ts = Date.now(); if (!isPreview(env)) { await env.KV.put(k, JSON.stringify(o)); await rdSet(env, h, c => { c.rs = o.s; c.rn = o.n; }); try { const ra = (await env.KV.get("rtall", "json")) || {}; ra[h] = [o.s, o.n]; await env.KV.put("rtall", JSON.stringify(ra)); await caches.default.delete(new Request(url.origin + "/api/feed?k=3")); } catch (e) {} if (af && p !== s) { try { const subs = (await env.KV.get("subs", "json")) || {}; const d = subs[af]; if (d) { const who = o.m[fid].u ? "@" + o.m[fid].u : "A reader"; const tt = (x && x.title) || "your piece"; await fetch(d.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ notificationId: ("folio-r-" + h.slice(2, 14) + "-" + fid + "-" + s).slice(0, 128), title: ("\u2605".repeat(s) + " on your piece").slice(0, 32), body: (who + " rated \u201C" + tt + "\u201D " + s + "/5").slice(0, 128), targetUrl: url.origin + "/?a=" + h, tokens: [d.token] }) }); } } catch (e) {} } } return J({ a: o.n ? Math.round(o.s / o.n * 10) / 10 : 0, n: o.n ? 1 : 0, m: s }); } return J({ a: o.n ? Math.round(o.s / o.n * 10) / 10 : 0, n: o.n ? 1 : 0 }, 200, { "cache-control": "no-store" }); } async function hlIndex(env) { let ix = await env.KV.get("hlx", "json"); if (ix) return ix; ix = []; try { const ls = await env.KV.list({ prefix: "hl:", limit: 200 }); for (const k of ls.keys.slice(0, 40)) { const l = (await env.KV.get(k.name, "json")) || []; for (const x of l) if (x.f && x.f.length) ix.push({ h: k.name.slice(3), t: x.t, c: x.f.length }); } if (!isPreview(env)) await env.KV.put("hlx", JSON.stringify(ix)); } catch (e) {} return ix; }
 async function hlSearch(env, url) { const q = String(url.searchParams.get("q") || "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 60); const ix = await hlIndex(env); let r = ix; if (q.length >= 2) { const re = new RegExp("(^|[^\\p{L}\\p{N}])" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"); r = ix.filter(x => re.test(x.t)); } const hid = (await env.KV.get("hidden", "json")) || []; r = r.filter(x => !hid.includes(x.h)); r = r.slice().sort((a, b) => b.c - a.c).slice(0, 60); return J({ q, n: r.length, items: r }, 200, { "cache-control": "public, max-age=60" }); }
 async function repApi(env, req, url) {
   const ak = url.searchParams.get("k"); const adm = ak && ak === env.ADMIN_KEY;
@@ -1396,11 +1432,13 @@ async function supApi(env, req, url) {
     const usd = Number(amt) / 1e6; const min = plan === "y" ? 10 : 1;
     if (usd < min) return J({ error: "amount", usd }, 400);
     const days = plan === "y" ? 365 : 30;
+    let supCl = "d1"; if (!isPreview(env)) { const cl = supCl = await claimOnce(env, "suptx:" + tx, fid, 400 * 86400); if (cl === false) return J({ error: "pending" }, 202); // audit 2026-12-13: F5, a parallel request owns this tx; the client retries on 202 and then gets the idempotent answer
+      const fr = (await env.KV.get(k, "json")) || {}; for (const q in fr) m[q] = fr[q]; } // re-read: another supporter may have been saved while we waited on Base
     const o = m[fid] || {}; const md = o.u ? { u: o.u, n: o.n, p: o.p } : await fcUser(fid);
     const until = Math.max(now, o.until || 0) + days * 86400000;
     m[fid] = { ...md, until, plan, usd: Math.round(usd * 100) / 100, tot: Math.round(((o.tot || 0) + usd) * 100) / 100, ts: now, since: o.since || now };
     if (!isPreview(env)) {
-      await env.KV.put("suptx:" + tx, String(fid), { expirationTtl: 400 * 86400 });
+      if (supCl !== "d1") await env.KV.put("suptx:" + tx, String(fid), { expirationTtl: 400 * 86400 }); // suptx: claimed above (F5)
       await env.KV.put(k, JSON.stringify(m));
       await qlAdd(env, fid, usd, md.u);
       const all = (await env.KV.get("supall", "json")) || []; if (!all.includes(W)) { all.push(W); await env.KV.put("supall", JSON.stringify(all)); }
@@ -1439,7 +1477,7 @@ async function tipApi(env, req, url) {
   for (const l of rc.logs || []) { if ((l.address || "").toLowerCase() !== USDC_BASE || !l.topics || l.topics[0] !== TRANSFER_T || l.topics.length < 3) continue; const src = "0x" + l.topics[1].slice(26).toLowerCase(); const dst = "0x" + l.topics[2].slice(26).toLowerCase(); if (to.has(dst) && from.has(src)) amt += BigInt(l.data); }
   const usd = Math.round(Number(amt) / 1e4) / 100; if (!(usd >= 0.01)) return J({ error: "amount" }, 400);
   if (isPreview(env)) return J({ ok: 1, usd });
-  await env.KV.put("tiptx:" + tx, String(fid), { expirationTtl: 30 * 86400 });
+  { const cl = await claimOnce(env, "tiptx:" + tx, fid, 30 * 86400); if (cl === false) return J({ error: "used" }, 409); if (cl !== "d1") await env.KV.put("tiptx:" + tx, String(fid), { expirationTtl: 30 * 86400 }); } // audit 2026-12-13: F5
   await qlAdd(env, fid, usd);
   try { const subs = (await env.KV.get("subs", "json")) || {}; const d = subs[W]; if (d) { const md = await fcUser(fid); const who = md.u ? "@" + md.u : "A reader"; await fetch(d.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ notificationId: ("folio-t-" + tx.slice(2, 40)).slice(0, 64), title: ("You got a $" + usd + " tip").slice(0, 32), body: (who + " tipped you $" + usd + " USDC" + (t ? " for \u201C" + t + "\u201D" : "") + " on Folio").slice(0, 128), targetUrl: url.origin + (h ? "/?a=" + h : "/"), tokens: [d.token] }) }); } } catch (e) {}
   return J({ ok: 1, usd });
@@ -1849,6 +1887,15 @@ function hybridKV(kv, db) {
     return { keys: lim >= keys.length || prefix === "sn:" || /^sn:/.test(prefix) ? keys : keys.slice(0, lim), list_complete: true };
   }
   return { get, getWithMetadata, put, delete: del, list, putBig };
+}
+// audit 2026-12-13: F5. Atomically claim a one-time key (payment tx) in D1. true = claimed here ("d1" when D1 wrote the row), false = someone else has it.
+async function claimOnce(env, k, v, ttlSec) {
+  const db = env && env.DB; if (!db) return true;
+  await d1Init(db); const t = Math.floor(Date.now() / 1000); const exp = ttlSec ? t + ttlSec : null;
+  const r = await db.prepare("INSERT INTO kv (k, v, m, exp, st) VALUES (?, ?, NULL, ?, 0) ON CONFLICT(k) DO UPDATE SET v = excluded.v, m = NULL, exp = excluded.exp, st = 0 WHERE kv.st = 1 OR (kv.exp IS NOT NULL AND kv.exp < ?)").bind(k, String(v), exp, t).run();
+  D1_CACHE.delete(k); D1_BIG.delete(k);
+  const n = r && r.meta ? r.meta.changes : undefined;
+  return n === undefined ? true : n > 0 ? "d1" : false;
 }
 function withStore(env) { if (!env || !env.DB || !env.KV || env.KV.__hybrid) return env; const KV = hybridKV(env.KV, env.DB); KV.__hybrid = 1; return { ...env, KV }; }
 async function d1Sweep(env) { try { if (env.DB) { await d1Init(env.DB); await env.DB.prepare("DELETE FROM kv WHERE exp IS NOT NULL AND exp < ?").bind(Math.floor(Date.now() / 1000)).run(); await env.DB.prepare("DELETE FROM kvc WHERE k NOT IN (SELECT k FROM kv WHERE st = 3)").run(); } } catch (e) {} }
@@ -2539,6 +2586,7 @@ const GMF_SEED = {
 };
 let GMF_INIT = null;
 function gmfInit(db) { if (!GMF_INIT) GMF_INIT = db.prepare("CREATE TABLE IF NOT EXISTS gmf (k TEXT PRIMARY KEY, v TEXT, at INTEGER)").run().catch(e => { GMF_INIT = null; throw e; }); return GMF_INIT; }
+const gmfGetDb = (env, k) => gmfGet(env, k);
 async function gmfGet(env, k) { await gmfInit(env.DB); const r = await env.DB.prepare("SELECT v, at FROM gmf WHERE k = ?").bind(k).first(); if (!r) return null; try { return JSON.parse(r.v); } catch (e) { return null; } }
 async function gmfPut(env, k, v) { await gmfInit(env.DB); await env.DB.prepare("INSERT INTO gmf (k, v, at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at").bind(k, JSON.stringify(v), Date.now()).run(); }
 const gmfDe = s => String(s || "").replace(/<[^>]+>/g, "").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
@@ -2580,6 +2628,9 @@ async function gmfRefresh(env, force) {
   return st;
 }
 async function gmfList(env) {
+  // audit 2026-12-13: F7. One D1 read for every row this list needs (was 2 + one per episode, in series). Falls back to the old reads on error.
+  let rows = null; try { await gmfInit(env.DB); const rs = await env.DB.prepare("SELECT k, v FROM gmf WHERE k IN ('hide', 'tz') OR k LIKE 'ep:%'").all(); rows = new Map(); for (const r of rs.results || []) { let v = null; try { v = JSON.parse(r.v); } catch (e) {} rows.set(r.k, v); } } catch (e) { rows = null; }
+  const gmfGet = async (env, k) => rows ? (rows.has(k) ? rows.get(k) : null) : gmfGetDb(env, k);
   const hide = (await gmfGet(env, "hide")) || [];
   const tzs = (await gmfGet(env, "tz")) || {};
   const all = { ...GMF_TZ, ...tzs };
@@ -2631,7 +2682,7 @@ const __FW = {
     try {
       if (p === "/.well-known/farcaster.json") return J(manifest(env, origin), 200, { "cache-control": "public, max-age=300" });
       if (p.startsWith("/stickers/")) { const sr = stickerResponse(p.slice(10).replace(/\.webp$/, "")); if (sr) return sr; }
-      if (!globalThis.__ltGone && env.DB) { globalThis.__ltGone = 1; try { await env.DB.batch(["letters","deliveries","quota_h","quota_salt"].map(t => env.DB.prepare("DROP TABLE IF EXISTS " + t))); } catch (e) {} } // Letters removed 2026-11-26 with its data (user request)
+      if (!globalThis.__ltGone && env.DB) { globalThis.__ltGone = 1; try { ctx.waitUntil(env.DB.batch(["letters","deliveries","quota_h","quota_salt"].map(t => env.DB.prepare("DROP TABLE IF EXISTS " + t))).catch(() => {})); } catch (e) {} } /* audit 2026-12-13: F10, off the request path */ // Letters removed 2026-11-26 with its data (user request)
       if (p === "/pay") return await payPage(env, url); // laptop payments 2026-11-27
       if (p === "/checkup" || p.startsWith("/checkup/")) return Response.redirect(origin + "/", 302); // Checkup removed 2026-12-07 (user): old share links go to Folio home. KV ckr:/ckq/ckrl: left untouched, unused.
       if (p === "/api/series" || p === "/api/level" || p.startsWith("/s/")) { const sr = await (p === "/api/level" ? handleLevel : handleSeries)(req, env, url, { verifyFid: r => qaFid(r, url), authorOf: async h => { const b = await getBody(env, h); return b && b.author ? { fid: b.author.fid, u: b.author.username, title: b.article && b.article.title } : null; } }); if (sr) return sr; } // series, src/series.mjs
@@ -2656,10 +2707,15 @@ const __FW = {
       if (p === "/api/article") {
         const h = url.searchParams.get("h") || "";
         if (!/^0x[0-9a-fA-F]{40,64}$/.test(h)) return J({ error: "bad hash" }, 400);
+        const ack = new Request(url.origin + "/api/article?h=" + h.toLowerCase()); // audit 2026-12-13: F9 edge cache, same 300 s the browser already gets
+        try { const hit = await caches.default.match(ack); if (hit) return hit; } catch (e) {}
+        const idx = await loadIndex(env); const x = idx.items[h] || idx.items[h.toLowerCase()];
+        if (isGoneH(h, idx)) return J({ error: "not found" }, 404, { "cache-control": "public, max-age=60" }); // audit 2026-12-13: F2
         let b = null; try { b = await getBody(env, h); } catch (e) {}
         if (!b || !b.article || !b.author) return J({ error: "not found" }, 404, { "cache-control": "public, max-age=60" });
-        const idx = await loadIndex(env); const x = idx.items[h];
-        return J({ article: b.article, author: { fid: b.author.fid, u: b.author.username, n: b.author.displayName, p: b.author.pfp && b.author.pfp.url }, stats: x ? { l: x.l, r: x.r, rp: x.rp, min: x.min } : null, pg: x && x.k === "pg" && x.pg && PG_RE.test(x.pg) ? { url: x.pg, pub: "https://paragraph.com/@" + x.pg.match(PG_RE)[1].replace(/^@/, "") } : null }, 200, { "cache-control": "public, max-age=300" });
+        const ares = J({ article: x && x.k === "lc" ? { ...b.article, title: unShare(b.article.title) } : b.article, author: { fid: b.author.fid, u: b.author.username, n: b.author.displayName, p: b.author.pfp && b.author.pfp.url }, stats: x ? { l: x.l, r: x.r, rp: x.rp, min: x.min } : null, pg: x && x.k === "pg" && x.pg && PG_RE.test(x.pg) ? { url: x.pg, pub: "https://paragraph.com/@" + x.pg.match(PG_RE)[1].replace(/^@/, "") } : null }, 200, { "cache-control": "public, max-age=300" });
+        try { ctx.waitUntil(caches.default.put(ack, ares.clone())); } catch (e) {}
+        return ares;
       }
       if (p === "/api/read") {
         const h = url.searchParams.get("h") || "", e = url.searchParams.get("e");
@@ -2760,7 +2816,7 @@ const __FW = {
       if (p === "/api/sealed") return await slApi(env, req, url); // Zero Hour
       if (p.startsWith("/zh/")) return await slCard(env, p.slice(4).replace(/\.png$/, ""), url, ctx); // Zero Hour share image
       if (p === "/api/ns" || p === "/ns" || p.startsWith("/ns/")) { const nr = await handleNS(req, env, url, ctx, { wasm: RESVG, fonts: async () => { if (!FONTS) FONTS = (await Promise.all(["NSerifB", "NSans", "NSansB"].map(x => env.KV.get("font:" + x, "arrayBuffer")))).map(b => new Uint8Array(b)); return FONTS; } }); if (nr) return nr; } // NS Daily 2026-12-08, src ns.mjs
-      if (p === "/" || p === "/index.html") return await page(env, origin, url);
+      if (p === "/" || p === "/index.html") return await page(env, origin, url, ctx, req);
       return new Response("not found", { status: 404 });
     } catch (e) {
       if (e && e.nf) return J({ error: "not found" }, 404);

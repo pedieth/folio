@@ -1,0 +1,10 @@
+# gitleaks: default rules plus three reviewed false positives, allowed by exact value only:
+# - e2e/zh_unit.mjs: "SECRET-BODY-zx81", a made-up sealed body the Zero Hour test uses to prove it never leaks before open
+# - test/fixtures/fc_d59f6618_20261213.json: the ETH token catalog id (tokenId) and the public USDC contract address on Base (bidToken)
+[extend]
+useDefault = true
+
+[allowlist]
+description = "reviewed false positives (exact values)"
+regexTarget = "secret"
+regexes = ['''^SECRET-BODY-zx81$''', '''^0198d3c5-362b-bc05-1ba0-9e5744febc19$''', '''^0x833589fcd6edb6e08f4c7c32d4f71b54bda02913$''']

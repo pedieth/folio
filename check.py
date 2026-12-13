@@ -1,7 +1,11 @@
 import time
 # Regression checks for Folio. Run before every deploy: python3 check.py
+# OFFLINE=1 skips every check that calls the deployed worker (CI uses this); NOPROBE=1 skips only api_probe.sh and the live Zero Hour probe.
+# FOLIO_URL picks the deployment to check (default https://folio.pedieth.workers.dev).
 import json,re,subprocess,tempfile,os,sys
 ROOT=os.path.dirname(os.path.abspath(__file__))
+LIVE=not os.environ.get('OFFLINE')
+BASE=os.environ.get('FOLIO_URL','https://folio.pedieth.workers.dev').rstrip('/')
 s=open(ROOT+'/src/build.js').read()
 i=s.index('const HTML = ');e=s.find('\n',i);e=len(s) if e<0 else e
 html=json.loads(s[i+len('const HTML = '):e].rstrip().rstrip(';'))
@@ -41,18 +45,19 @@ ok('pathname === "/js/sdk-040.mjs") return sdkJs' in s and 'js:sdk-040' in s,'st
 ok('if (e && e.nf) return J({ error: "not found" }, 404);' in s,'api: not-found errors map to 404 everywhere')
 ok('data-t="library"' in html and 'window.__freq=()=>show("requests")' in html,'nav: Library tab, Requests under Writers')
 ok('id="covbtn"' in html or 'ib.id="covbtn"' in html,'nav: cover icon in header')
-if not os.environ.get('NOPROBE'):
+if LIVE and not os.environ.get('NOPROBE'):
   r=subprocess.run(['sh',ROOT+'/api_probe.sh'],capture_output=True,text=True);
   print(r.stdout[-1500:] if r.returncode else '');ok(r.returncode==0,'live API probe: no 5xx (reflects deployed version)')
 # simulate story pick on the live feed
-js=html[html.index('const stPick=()=>{'):html.index('function storyBar(){')]
-sim='const data=JSON.parse(require("fs").readFileSync(0,"utf8"));const ST_MAX=6;const allItems=()=>{const m=new Map();for(const k of["today","week","latest"])for(const x of data[k]||[])if(!m.has(x.h))m.set(x.h,x);return[...m.values()]};'+js+'const L=stPick();console.log(JSON.stringify({n:L.length,u:L.map(x=>x.a.u+(x._ft?"*":x._nv?"+":""))}))'
-feed=subprocess.run(['curl','-s','https://folio.pedieth.workers.dev/api/feed'],capture_output=True,text=True).stdout
-r=subprocess.run(['node','-e',sim],input=feed,capture_output=True,text=True);print(r.stdout.strip(),r.stderr[:200])
-try:
-    o=json.loads(r.stdout);ok(o['n']<=6 and len(set(x.rstrip('*+') for x in o['u']))==o['n'],'stories: at most 6, one per writer')
-except Exception as x: ok(False,'stories sim '+str(x))
-ok('PIN=["0xb8723ebf145b85e128165c0ca9f70a0f982f897b"]' in html and (o['u'][0]=='pk*' or time.time()*1000-1794742982000>2*864e5),'stories: Building Folio part one pinned first as Featured (2-day pin, expired ok)')
+if LIVE:  # needs the deployed worker; skipped with OFFLINE=1 (CI)
+  js=html[html.index('const stPick=()=>{'):html.index('function storyBar(){')]
+  sim='const data=JSON.parse(require("fs").readFileSync(0,"utf8"));const ST_MAX=6;const allItems=()=>{const m=new Map();for(const k of["today","week","latest"])for(const x of data[k]||[])if(!m.has(x.h))m.set(x.h,x);return[...m.values()]};'+js+'const L=stPick();console.log(JSON.stringify({n:L.length,u:L.map(x=>x.a.u+(x._ft?"*":x._nv?"+":""))}))'
+  feed=subprocess.run(['curl','-s',BASE+'/api/feed'],capture_output=True,text=True).stdout
+  r=subprocess.run(['node','-e',sim],input=feed,capture_output=True,text=True);print(r.stdout.strip(),r.stderr[:200])
+  try:
+      o=json.loads(r.stdout);ok(o['n']<=6 and len(set(x.rstrip('*+') for x in o['u']))==o['n'],'stories: at most 6, one per writer')
+  except Exception as x: ok(False,'stories sim '+str(x))
+  ok('PIN=["0xb8723ebf145b85e128165c0ca9f70a0f982f897b"]' in html and (o['u'][0]=='pk*' or time.time()*1000-1794742982000>2*864e5),'stories: Building Folio part one pinned first as Featured (2-day pin, expired ok)')
 ok('.stb .rg .rgt{' in html and '.sto .tcard{' in html and 'pf0' not in html,'stories: no-cover article gets a title card (no preview text)')
 ok("c.textContent='Support \\uD83D\\uDCB0 +'+(j.n||0)" in html and "'Supporters " not in html,'author support button reads Support +N')
 ok('sdk.back.onback=()=>{if(cur)closeReader()}' in html,'Farcaster back button closes the reader (sdk.back)')
@@ -69,23 +74,19 @@ ok(r.returncode==0,'zero hour: server unit test (no body before open, withdraw b
 zb=s[s.index('// ==== ZERO HOUR (sealed texts) START'):s.index('// ==== ZERO HOUR (sealed texts) END')]
 ok(zb.count('"b:" + x.id)')==2 and zb.count('"b:" + id')==1 and 'async function slBodyIfOpen(env, x) { if (slSt(x) !== "open") return null; const b = await env.KV.get(slP(env) + "b:" + x.id)' in zb and zb.count('env.KV.get(slP(env) + "b:"')==1,'zero hour: body key read only through slBodyIfOpen')
 ok('if (Date.now() >= slHalf(x)) return J({ error: "locked"' in zb and 'oa < nowT + DAY - 6e5 || oa > nowT + 366 * DAY' in zb,'zero hour: withdraw half-way lock + open date range in code')
-ok('if (p === "/api/sealed") return await slApi(env, req, url);' in s and 'ctx.waitUntil(slTick(env' in s and 'id="zhtop"' in html and 'See all Zero Hour texts' in html and 'window.__zhOpen=zopen' in html,'zero hour: route, cron hook, Today card, list page')
-if not os.environ.get('NOPROBE'):
+ok('if (p === "/api/sealed") return await slApi(env, req, url);' in s and 'ctx.waitUntil(slTick(env' in s and 'id="zhtop"' in html and 'data-zgo="list">See all' in html and 'window.__zhOpen=zopen' in html,'zero hour: route, cron hook, Today card, list page')
+if LIVE and not os.environ.get('NOPROBE'):
   try:
     import urllib.request
-    j=json.loads(urllib.request.urlopen(urllib.request.Request('https://folio.pedieth.workers.dev/api/sealed',headers={'user-agent':'curl/8.5'}),timeout=20).read())
+    j=json.loads(urllib.request.urlopen(urllib.request.Request(BASE+'/api/sealed',headers={'user-agent':'curl/8.5'}),timeout=20).read())
     ok(all('b' not in x for x in j.get('items',[]) if x.get('st')!='open'),'zero hour live: no body for sealed items in /api/sealed')
-    try: urllib.request.urlopen(urllib.request.Request('https://folio.pedieth.workers.dev/api/sealed',data=b'{"do":"seal"}',method='POST',headers={'content-type':'application/json','user-agent':'curl/8.5'}),timeout=20); ok(False,'zero hour live: unauthenticated POST rejected')
+    try: urllib.request.urlopen(urllib.request.Request(BASE+'/api/sealed',data=b'{"do":"seal"}',method='POST',headers={'content-type':'application/json','user-agent':'curl/8.5'}),timeout=20); ok(False,'zero hour live: unauthenticated POST rejected')
     except urllib.error.HTTPError as x: ok(x.code==401,'zero hour live: unauthenticated POST rejected ('+str(x.code)+')')
   except Exception as x: ok(False,'zero hour live probe '+str(x)[:120])
 ok('async function gameApi(' in s and 'if (p === "/api/game") return await gameApi' in s and 'id="gmc"' in html,'game: Who wrote it? API + Today card')
 ok('async function wmApi(' in s and 'wmPing(env' in s and 'wmBox.style.display="block"' in html,'want more: API, new-piece ping, button shown')
 ok('async function finApi(' in s and 'async function loyalApi(' in s and 'async function anonApi(' in s and 'if(e==="done")finPost(h)' in html and 'id="lyl"' in html,'loyal readers: finish record, list in Your stats, anonymous option')
 ok("Today's Who wrote it? is ready." in s,'daily digest mentions the game')
-# Letters (2026-11-25): anonymous letters, card under Who wrote it? on Today
-r=subprocess.run(['node','e2e/letters_unit.mjs'],capture_output=True,text=True,cwd=ROOT);ok(r.returncode==0,'letters: server unit test (privacy, 1/day, inbox, hugs, my letters) '+' | '.join(l for l in r.stdout.splitlines() if l.startswith('FAIL'))[:300])
-ok('if (p.startsWith("/api/letters/")) return await handleLetters(req, env, r => qaFid(r, url));' in s and 'import { handleLetters } from "./letters.mjs";' in s,'letters: route + import')
-ok('id="ltc"' in html and 'id="ltrow"' not in html.split('const ltPut')[0][-50:] and 'r.id="ltrow"' in html and 'data-t="letters"' not in html,'letters: Today card next to Who wrote it?, no extra nav tab')
-lm=open(ROOT+'/src/letters.mjs').read()
-ok(not any('console.' in l for l in lm.splitlines() if not l.strip().startswith('//')) and 'INSERT INTO letters (id, body, tag, mbox_hash, publish_at, share)' in lm,'letters: no logging, letter row has no fid')
+# Letters (2026-11-25) was removed from the worker on 2026-11-27 (src/letters.mjs deleted, tables dropped on live); make sure it stays gone.
+ok('handleLetters' not in s and './letters.mjs' not in s,'letters: removed, no import of src/letters.mjs')
 sys.exit(1 if bad else 0)

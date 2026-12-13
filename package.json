@@ -1,0 +1,12 @@
+{
+  "name": "folio",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "test": "node --no-warnings --test test/*.test.mjs jobs/test/*_test.mjs e2e/zh_*.mjs",
+    "check": "python3 check.py",
+    "check:offline": "OFFLINE=1 python3 check.py",
+    "probe": "sh api_probe.sh"
+  }
+}

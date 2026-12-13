@@ -38,7 +38,42 @@ cloudflare workers · kv · d1 · workers ai · farcaster mini app sdk
 - `src/resvg.mjs` svg to png (wasm not included in the repo)
 - `jobs/` the jobs crawler, a separate worker that reads public job boards every 30 minutes and stores roles in d1 (`companies.mjs` is the board list)
 
-secrets (`ADMIN_KEY`, `FC_API_KEY`, account association) live in worker settings and are not in this repo.
+- `api_probe.sh` read-only probe of the deployed worker (GETs only, fails on any 5xx)
+- `check.py` regression checks on the worker source, run before every deploy
+- `test/` regression tests for the worker (`load.mjs` loads `src/` in node with fake kv / d1 / cache; `ref_pre_*` hold the older `build.js` / `ns.mjs` the tests compare against; `fixtures/` are index snapshots)
+- `e2e/` zero hour unit, migration and race tests on node's built-in sqlite
+
+## tests
+
+needs node 22.5 or newer (for `node:sqlite`) and python 3. no install step, no dependencies.
+
+```sh
+npm test                    # worker, jobs crawler and zero hour tests, fully offline
+OFFLINE=1 python3 check.py  # static checks on src/ (what ci runs)
+python3 check.py            # same, plus live checks against the deployed worker
+sh api_probe.sh             # live probe only
+```
+
+ci (`.github/workflows/ci.yml`) runs the syntax checks, `npm test` and `OFFLINE=1 python3 check.py` in the `test` job, and gitleaks over the full history in the `gitleaks` job.
+
+## configuration
+
+nothing secret or account-specific is in this repo. everything comes from the environment or the worker's own settings:
+
+| name | where | what |
+|---|---|---|
+| `ADMIN_KEY` | worker secret; optional env for `api_probe.sh` | admin routes (`?k=`). the probe uses it only for the read-only `/admin/store` |
+| `FC_API_KEY` | worker secret; optional env for `api_probe.sh` | farcaster client api key for authenticated feeds. the probe only checks that it is accepted |
+| `ACC_HEADER`, `ACC_PAYLOAD`, `ACC_SIG` | worker vars | farcaster mini app account association |
+| `ORIGIN` | worker var | public origin of the worker |
+| `DB` | d1 binding | the d1 database (id lives in the worker settings) |
+| `KV` | kv binding | the kv namespace (id lives in the worker settings) |
+| `AI` | workers ai binding | translation, summaries |
+| `FOLIO_URL` | env for `api_probe.sh` / `check.py` | deployment to check, default `https://folio.pedieth.workers.dev` |
+| `OFFLINE`, `NOPROBE` | env for `check.py` | `OFFLINE=1` skips every live check, `NOPROBE=1` skips only the api probe |
+| `CF_API_TOKEN`, `CF_ACCOUNT_ID`, `KV_NAMESPACE_ID` | env for `stickers/upload-animated.sh` | cloudflare api access for the sticker upload |
+
+secrets are never written to files here and the scripts never print them.
 
 ## sticker art
 

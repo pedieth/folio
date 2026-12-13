@@ -562,11 +562,19 @@ async function ownLatest(db, d) {
     const x = itemOf(r, ts, users); x.own = 1; x.prev = 1; return x;
   } catch (e) { return null; }
 }
-// Family posts: needs a clear family/kids word; a passing "son", "mother" or "dad" (intros, bios) is not enough
-const FAM_RE = /\b(kids?|child(ren)?|famil(y|ies)|parenting|bab(y|ies)|toddlers?|pregnan\w*|childcare|kindergarten|school[- ]age)\b/i;
+// Families filter (2026-12-13): family/kids life must be the subject, not a passing mention.
+// Strip community-as-family phrasing, "Network School", product uses ("kids' clothes") and travel mentions ("back to my children"),
+// then need 2 distinct strong terms, or 1 strong term plus a family-life context term or in the first 120 chars, or 2 distinct weak terms.
+const FAM_RE = /\b(kids?|child(ren)?|famil(y|ies)|parenting|bab(y|ies)|toddlers?|pregnan\w*|childcare|kindergarten|school[- ]age)\b/gi;
 const FAM_WEAK = /\b(sons?|daughters?|moms?|mums?|mothers?|dads?|fathers?|parents?|wife|husband)\b/gi;
-const famHit = t => FAM_RE.test(t.replace(FAM_NOT, "")) || (t.match(FAM_WEAK) || []).length >= 2;
-const FAM_NOT = /\b(ns|network school|farcaster|crypto|web3|community)\s+famil(y|ies)\b/i;
+const FAM_NOT = /\b(one big|(feels |is |are )?like (a |one )?|(ns|network school|farcaster|crypto|web3|community|startup|builder) )famil(y|ies)\b|\bnetwork school\b|\bkids?['’]?s?\s+(clothes|clothing|toys?|shoes|wear|stuff|products?|market\w*|brands?)\b|\b(back|home|flight|fly\w*|return\w*) to (my|our) (kids|children|family)\b/gi;
+const FAM_CTX = /\b(fertility|school|kids?['’]? (programme|program|class(es)?|club)|playground|parents?|parenting|raising|childcare|daycare|nanny|ns for families|bring(ing)? (my|our|your) (family|kids|children)|with (my|our) (family|kids|children|toddlers?|bab(y|ies)))\b/i;
+const famKey = w => w.toLowerCase().replace(/^(kid|child|famil|bab|toddler|pregnan|son|daughter|mom|mum|mother|dad|father|parent).*/, "$1");
+export const famHit = t => {
+  const c = t.replace(FAM_NOT, " "), m = [...c.matchAll(FAM_RE)], strong = new Set(m.map(x => famKey(x[0])));
+  const weak = new Set((c.match(FAM_WEAK) || []).map(famKey));
+  return strong.size >= 2 || (strong.size === 1 && (FAM_CTX.test(c) || m[0].index < 120)) || weak.size >= 2;
+};
 const FAM_IMG = ["smilingfam", "robotbuild", "chessgirls", "swings"].map(n => "https://assets.ns.com/static/families/hero/" + n + ".jpg");
 function familiesBlock(posts, isToday) {
   const day = [["9:00", "Reading"], ["10:00", "Foundational skills"], ["11:00", "Languages"], ["12:00", "Lunch"], ["13:00", "Math"], ["14:00", "Chess"], ["15:00", "Recess"]];
