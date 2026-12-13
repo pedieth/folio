@@ -1,4 +1,4 @@
-// generated from /workspace/work/jobs/companies.json (edit that file, then run deploy.sh)
+// generated from companies.json (edit that file, then regenerate)
 export default {
  "_note": "Folio Jobs company list. Edit here, then redeploy folio-jobs (deploy.sh). Only vetted, established web3 companies whose own careers page or postings confirm this ATS board.",
  "fresh_days": 14,
