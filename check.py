@@ -1,14 +1,15 @@
 import time
 # Regression checks for Folio. Run before every deploy: python3 check.py
 import json,re,subprocess,tempfile,os,sys
-s=open('/workspace/work/folio/src/build.js').read()
+ROOT=os.path.dirname(os.path.abspath(__file__))
+s=open(ROOT+'/src/build.js').read()
 i=s.index('const HTML = ');e=s.find('\n',i);e=len(s) if e<0 else e
 html=json.loads(s[i+len('const HTML = '):e].rstrip().rstrip(';'))
 bad=0
 def ok(c,m):
     global bad
     print(('PASS ' if c else 'FAIL ')+m); bad+= (not c)
-r=subprocess.run(['node','--check','/workspace/work/folio/src/build.js'],capture_output=True,text=True);ok(r.returncode==0,'build.js syntax '+r.stderr[:200])
+r=subprocess.run(['node','--check',ROOT+'/src/build.js'],capture_output=True,text=True);ok(r.returncode==0,'build.js syntax '+r.stderr[:200])
 for n,(attr,body) in enumerate(re.findall(r'<script([^>]*)>(.*?)</script>',html,re.S)):
     f=tempfile.mktemp(suffix='.mjs' if 'module' in attr else '.js');open(f,'w').write(body)
     r=subprocess.run(['node','--check',f],capture_output=True,text=True);ok(r.returncode==0,f'inline script {n} syntax '+r.stderr[:300]);os.remove(f)
@@ -41,7 +42,7 @@ ok('if (e && e.nf) return J({ error: "not found" }, 404);' in s,'api: not-found 
 ok('data-t="library"' in html and 'window.__freq=()=>show("requests")' in html,'nav: Library tab, Requests under Writers')
 ok('id="covbtn"' in html or 'ib.id="covbtn"' in html,'nav: cover icon in header')
 if not os.environ.get('NOPROBE'):
-  r=subprocess.run(['sh','/workspace/work/folio/api_probe.sh'],capture_output=True,text=True);
+  r=subprocess.run(['sh',ROOT+'/api_probe.sh'],capture_output=True,text=True);
   print(r.stdout[-1500:] if r.returncode else '');ok(r.returncode==0,'live API probe: no 5xx (reflects deployed version)')
 # simulate story pick on the live feed
 js=html[html.index('const stPick=()=>{'):html.index('function storyBar(){')]
@@ -63,7 +64,7 @@ ok('family=Inter:wght@400;500;600;700&family=Spectral' in html and '--title:\\"I
 ok(html.count('fcRow(x,')==3 and 'fcCv(first,1)' in html and 'min-height:2.6em;display:-webkit-box;-webkit-line-clamp:2' in html and '<span></span>' not in html and ':nc(x)}' not in html,'rows: every article is a same-height card with a cover slot (generated cover when no image), title clamped to 2 lines')
 ok('.row{display:grid;grid-template-columns:28px minmax(0,1fr) 84px;' in html and 'overflow-wrap:anywhere}\nhtml,body{overflow-x:clip}' in html,'rows: long unbroken titles/URLs never widen the page (no sideways shake)')
 # Zero Hour (sealed texts) 2026-11-19
-r=subprocess.run(['node','/workspace/work/folio/e2e/zh_unit.mjs'],capture_output=True,text=True)
+r=subprocess.run(['node',ROOT+'/e2e/zh_unit.mjs'],capture_output=True,text=True)
 ok(r.returncode==0,'zero hour: server unit test (no body before open, withdraw blocked after half, open date 1 day to 1 year, auth, cap) '+(r.stdout.strip().splitlines() or [''])[-1]+' '+' | '.join(l for l in r.stdout.splitlines() if l.startswith('FAIL'))[:300])
 zb=s[s.index('// ==== ZERO HOUR (sealed texts) START'):s.index('// ==== ZERO HOUR (sealed texts) END')]
 ok(zb.count('"b:" + x.id)')==2 and zb.count('"b:" + id')==1 and 'async function slBodyIfOpen(env, x) { if (slSt(x) !== "open") return null; const b = await env.KV.get(slP(env) + "b:" + x.id)' in zb and zb.count('env.KV.get(slP(env) + "b:"')==1,'zero hour: body key read only through slBodyIfOpen')
@@ -82,9 +83,9 @@ ok('async function wmApi(' in s and 'wmPing(env' in s and 'wmBox.style.display="
 ok('async function finApi(' in s and 'async function loyalApi(' in s and 'async function anonApi(' in s and 'if(e==="done")finPost(h)' in html and 'id="lyl"' in html,'loyal readers: finish record, list in Your stats, anonymous option')
 ok("Today's Who wrote it? is ready." in s,'daily digest mentions the game')
 # Letters (2026-11-25): anonymous letters, card under Who wrote it? on Today
-r=subprocess.run(['node','e2e/letters_unit.mjs'],capture_output=True,text=True,cwd='/workspace/work/folio');ok(r.returncode==0,'letters: server unit test (privacy, 1/day, inbox, hugs, my letters) '+' | '.join(l for l in r.stdout.splitlines() if l.startswith('FAIL'))[:300])
+r=subprocess.run(['node','e2e/letters_unit.mjs'],capture_output=True,text=True,cwd=ROOT);ok(r.returncode==0,'letters: server unit test (privacy, 1/day, inbox, hugs, my letters) '+' | '.join(l for l in r.stdout.splitlines() if l.startswith('FAIL'))[:300])
 ok('if (p.startsWith("/api/letters/")) return await handleLetters(req, env, r => qaFid(r, url));' in s and 'import { handleLetters } from "./letters.mjs";' in s,'letters: route + import')
 ok('id="ltc"' in html and 'id="ltrow"' not in html.split('const ltPut')[0][-50:] and 'r.id="ltrow"' in html and 'data-t="letters"' not in html,'letters: Today card next to Who wrote it?, no extra nav tab')
-lm=open('/workspace/work/folio/src/letters.mjs').read()
+lm=open(ROOT+'/src/letters.mjs').read()
 ok(not any('console.' in l for l in lm.splitlines() if not l.strip().startswith('//')) and 'INSERT INTO letters (id, body, tag, mbox_hash, publish_at, share)' in lm,'letters: no logging, letter row has no fid')
 sys.exit(1 if bad else 0)
