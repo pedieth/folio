@@ -2,7 +2,7 @@
 // Asserts: body never returned before open (list, detail, meta), withdraw blocked after half, open-date validation, auth, limits.
 import fs from "fs";
 import { makeD1 } from "./d1shim.mjs";
-const s = fs.readFileSync("/workspace/work/folio/src/build.js", "utf8");
+const s = fs.readFileSync(new URL("../src/build.js", import.meta.url), "utf8");
 const a = s.indexOf("// ==== ZERO HOUR (sealed texts) START ===="), b = s.indexOf("// ==== ZERO HOUR (sealed texts) END ====");
 if (a < 0 || b < 0) { console.log("FAIL block markers"); process.exit(1); }
 const block = s.slice(a, b);
