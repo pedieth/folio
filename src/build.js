@@ -1052,8 +1052,8 @@ function manifest(env, origin) {
       version: "1", name: APP_NAME, iconUrl: origin + "/img/icon.png", homeUrl: origin + "/",
       imageUrl: origin + "/img/embed.png", buttonTitle: "Read today's best", splashImageUrl: origin + "/img/splash.png", splashBackgroundColor: "#F4EFE6",
       webhookUrl: origin + "/webhook",
-      subtitle: "Long reads on Farcaster", description: "The best long reads on Farcaster each day. " + RANKED + " Read any article in your language with one tap.",
-      primaryCategory: "news-media", tags: ["articles", "reading", "writers", "translate", "longform"],
+      subtitle: "Long reads on Farcaster", description: "The best Farcaster long reads, ranked daily. Read any article in your language, or write a cast in any language and translate it before you post.",
+      primaryCategory: "news-media", tags: ["articles", "reading", "writing", "translate", "longform"],
       tagline: "Best long reads on Farcaster", heroImageUrl: origin + "/img/og.png",
       ogTitle: "Folio: best Farcaster reads", ogDescription: "Top Farcaster long reads, ranked daily by reads, ratings, highlights, likes, recasts and replies.", ogImageUrl: origin + "/img/og.png",
       screenshotUrls: [origin + "/img/shot1.png", origin + "/img/shot2.png", origin + "/img/shot3.png"], noindex: false
