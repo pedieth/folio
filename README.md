@@ -78,3 +78,7 @@ secrets are never written to files here and the scripts never print them.
 ## sticker art
 
 the bizarrebeasts pack is drawn by @bizarrebeast and used in folio with permission. its art is not included here and is not covered by this repo.
+
+## holiday hat art
+
+Holiday hat art adapted from santahat.gg by AugusDogus (MIT) — https://github.com/AugusDogus/santahat.gg
