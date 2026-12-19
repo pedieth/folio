@@ -63,7 +63,7 @@ async function fcGet(path, sr, env, init) {
   if (init && init.body) headers["content-type"] = "application/json";
   // Hub fallback (2026-11-28): GETs the protocol hub can answer go there when api.farcaster.xyz fails; after a failure the API is skipped for 10 min.
   const hubOk = !init || (!init.method || init.method === "GET");
-  const fidOf = h => { const x = globalThis.__idx && globalThis.__idx.items && globalThis.__idx.items[h]; return (x && x.a && x.a.fid) || 0; };
+  const fidOf = h => { const x = globalThis.__idx && globalThis.__idx.items && globalThis.__idx.items[h]; return (x && x.a && x.a.fid) || (globalThis.__fidHint && globalThis.__fidHint[h]) || 0; };
   const viaHub = async (why) => { const hb = await hubFor(path, sr, fidOf); if (hb) return hb; throw why; };
   const down = globalThis.__fcDown || 0;
   if (hubOk && Date.now() < down && /^\/v2\/(user-article|casts\?fid=|user\?fid=)/.test(path)) { const hb = await hubFor(path, sr, fidOf).catch(() => null); if (hb) return hb; }
@@ -850,6 +850,36 @@ async function rqApi(env, req, url, ctx) {
   return J({ error: "bad" }, 400);
 }
 
+// Suggest fallback (2026-12-18): api.farcaster.xyz answers the Worker with 429 at times, so find the cast on the protocol hub
+// from the link's username + hash prefix (fname -> fid, then the writer's recent casts).
+async function sgHub(user, pre) {
+  const HB = "https://haatz.quilibrium.com", FC_EPOCH = 1609459200000;
+  const hj = async p => { const r = await fetch(HB + p, { headers: { accept: "application/json", "user-agent": "folio-reader/1.0" } }); if (!r.ok) throw new Error("hub " + r.status); return r.json(); };
+  const np = await hj("/v1/userNameProofByName?name=" + encodeURIComponent(user));
+  const fid = +np.fid; if (!(fid > 0)) return null;
+  let msg = null, tok = "";
+  for (let pg = 0; pg < 4 && !msg; pg++) {
+    const d = await hj("/v1/castsByFid?fid=" + fid + "&pageSize=100&reverse=true" + (tok ? "&pageToken=" + encodeURIComponent(tok) : ""));
+    msg = (d.messages || []).find(m => m.hash && m.hash.toLowerCase().startsWith(pre) && m.data && m.data.castAddBody) || null;
+    tok = d.nextPageToken || ""; if (!tok) break;
+  }
+  if (!msg) return null;
+  const b = msg.data.castAddBody, em = b.embeds || [], IMG = u => /imagedelivery\.net|\.(png|jpe?g|gif|webp|avif)(\?|$)/i.test(u || "");
+  const au = await hubUser(fid).catch(() => ({ fid, username: user, displayName: user, pfp: { url: "" } }));
+  const c = { hash: msg.hash.toLowerCase(), timestamp: msg.data.timestamp * 1000 + FC_EPOCH, text: b.text || "",
+    author: { fid, username: au.username, displayName: au.displayName, pfp: au.pfp, followerCount: 0 },
+    embeds: { images: em.filter(e => e.url && IMG(e.url)).map(e => ({ url: e.url })), urls: em.filter(e => e.url && !IMG(e.url)).map(e => ({ openGraph: { url: e.url } })), casts: [] }, _hub: 1 };
+  if (b.parentCastId && b.parentCastId.hash) c.parentHash = b.parentCastId.hash;
+  if (b.chain) { c.chain = { index: b.chain.index, count: b.chain.count }; if (b.chain.index !== 0 && b.chain.root) c.threadHash = String(b.chain.root.hash).toLowerCase(); }
+  const g = globalThis.__fidHint || (globalThis.__fidHint = {}); g[c.hash] = fid; if (c.threadHash) g[c.threadHash] = fid;
+  return c;
+}
+
+async function sgTry(f) {
+  // Suggest: one retry after a short pause; a 404 (not found) is final
+  try { return await f(); } catch (e) { if (e.nf) throw e; await new Promise(r => setTimeout(r, 700)); return await f(); }
+}
+
 async function suggestApi(env, req) {
   if (req.method !== "POST") return J({ error: "bad" }, 405);
   const ip = req.headers.get("cf-connecting-ip") || "x";
@@ -860,16 +890,45 @@ async function suggestApi(env, req) {
   let b = {}; try { b = await req.json(); } catch (e) {}
   const s = String(b.u || "").trim().slice(0, 300);
   let h = (s.match(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/) || [])[0];
-  let c = null;
+  let c = null, sgErr = 0;
+  // already on Folio? answer from the index, no Farcaster call needed
+  const pm = s.match(/(?:farcaster\.xyz|warpcast\.com)\/([^\/\s?#]+)\/(0x[0-9a-fA-F]{6,40})/i);
+  const key = (h || (pm && pm[2]) || "").toLowerCase();
+  if (key.length >= 10) {
+    const i0 = await loadIndex(env);
+    const kh = Object.keys(i0.items).find(k => k.startsWith(key) && i0.items[k].meta === 1 && (!pm || h || !i0.items[k].a || !i0.items[k].a.u || i0.items[k].a.u.toLowerCase() === pm[1].toLowerCase()));
+    if (kh) { await env.KV.put(rk, String(n + 1), { expirationTtl: 2 * 86400 }); return J({ ok: 1, known: 1, h: kh, listed: (i0.items[kh].words || 0) >= MIN_WORDS }); }
+  }
   if (h) {
     h = h.toLowerCase();
-    try { const d = await fcGet("/v2/thread-casts?castHash=" + h + "&limit=1"); c = d.result.casts.find(k => k.hash === h) || null; } catch (e) {}
+    try { const d = await sgTry(() => fcGet("/v2/thread-casts?castHash=" + h + "&limit=1", null, env, { auth: 1 })); c = d.result.casts.find(k => k.hash === h) || null; } catch (e) { if (!e.nf) sgErr = 1; }
   } else {
     const m = s.match(/(?:farcaster\.xyz|warpcast\.com)\/([^\/\s?#]+)\/(0x[0-9a-fA-F]{6,40})/i);
     if (!m) return J({ error: "Paste a link to a Farcaster Article." }, 400);
     const pre = m[2].toLowerCase();
-    try { const d = await fcGet("/v2/user-thread-casts?castHashPrefix=" + pre + "&username=" + encodeURIComponent(m[1]) + "&limit=1"); c = d.result.casts.find(k => k.hash.startsWith(pre)) || null; } catch (e) {}
+    try { const d = await sgTry(() => fcGet("/v2/user-thread-casts?castHashPrefix=" + pre + "&username=" + encodeURIComponent(m[1]) + "&limit=1", null, env, { auth: 1 })); c = d.result.casts.find(k => k.hash.startsWith(pre)) || null; } catch (e) { if (!e.nf) sgErr = 1; }
   }
+  // /*sgfb*/ 2026-12-19 (Pedi): a link not yet in the index whose user-thread-casts lookup errors OR comes back empty is still found:
+  // username -> fid (index, /v2/user-by-username, hub userNameProofByName), then the writer's latest casts (/v2/casts, 2 pages of 50), match the hash prefix.
+  if (!c && pm) {
+    const un = pm[1].toLowerCase(), pre2 = (h || pm[2]).toLowerCase(); let fid = 0;
+    try { const i1 = await loadIndex(env); for (const k in i1.items) { const x = i1.items[k]; if (x && x.a && x.a.fid && String(x.a.u || "").toLowerCase() === un) { fid = +x.a.fid; break; } } } catch (e) {}
+    if (!fid) { try { const d = await fcGet("/v2/user-by-username?username=" + encodeURIComponent(pm[1])); const u = d && d.result && d.result.user; if (u && u.fid) fid = +u.fid; } catch (e) {} }
+    if (!fid) { try { const r = await fetch("https://haatz.quilibrium.com/v1/userNameProofByName?name=" + encodeURIComponent(un), { headers: { accept: "application/json", "user-agent": "folio-reader/1.0" } }); if (r.ok) { const j = await r.json(); if (j && +j.fid > 0) fid = +j.fid; } } catch (e) {} }
+    if (fid) {
+      let cur = "";
+      for (let pg = 0; pg < 2 && !c; pg++) {
+        try {
+          const d = await fcGet("/v2/casts?fid=" + fid + "&limit=50" + (cur ? "&cursor=" + encodeURIComponent(cur) : ""));
+          c = ((d && d.result && d.result.casts) || []).find(k => k && k.hash && k.hash.toLowerCase().startsWith(pre2)) || null;
+          cur = (d && d.next && d.next.cursor) || ""; if (!cur) break;
+        } catch (e) { break; }
+      }
+      if (c) { c.hash = c.hash.toLowerCase(); const g = globalThis.__fidHint || (globalThis.__fidHint = {}); g[c.hash] = fid; if (c.threadHash) g[String(c.threadHash).toLowerCase()] = fid; }
+    }
+  }
+  if (!c && pm) { try { c = await sgHub(pm[1], (h || pm[2]).toLowerCase()); sgErr = 0; } catch (e) {} }
+  if (!c && sgErr) return J({ error: "Farcaster isn't answering right now. Try again in a minute." }, 503);
   if (!c) return J({ error: "Couldn't find that cast." }, 404);
   if (!c.chain) {
     if (c.parentHash || !(wc(c.text) >= LC_WORDS || pgUrlOf(c))) return J({ error: "That cast isn't a long read. Try an Article, a Paragraph post or a long cast." }, 400);
